@@ -4,6 +4,8 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
+from starlette.responses import Response
+
 from api import main
 
 
@@ -41,7 +43,7 @@ class DailyReportApiFlowTests(unittest.TestCase):
                 },
             ],
         )
-        created = main.create_report(report)
+        created = main.create_report(report, Response())
         self.assertEqual(created["mode"], "created")
         self.assertEqual(created["summary"]["workMinutes"], 150)
         report_id = created["reportId"]
@@ -66,14 +68,14 @@ class DailyReportApiFlowTests(unittest.TestCase):
             target_date="2026-12-16",
             items=[{"start_time": "09:00", "end_time": "10:00", "category": "開発"}],
         )
-        created = main.create_report(first)
+        created = main.create_report(first, Response())
         second = main.DailyReportCreate(
             userId=user["id"],
             targetDate="2026-12-16",
             reflection="更新後",
             items=[{"startTime": "10:00", "endTime": "11:00", "category": "テスト"}],
         )
-        updated = main.create_report(second)
+        updated = main.create_report(second, Response())
         self.assertEqual(updated["mode"], "updated")
         self.assertEqual(updated["reportId"], created["reportId"])
         saved = main.get_report(created["reportId"])["report"]
