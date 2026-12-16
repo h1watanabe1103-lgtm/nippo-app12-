@@ -224,7 +224,7 @@ npm run start
 ## 6. データベースについて
 
 - データベースファイルは、プロジェクト直下の `nippo.db` です。
-- SQL.jsを使用し、データをSQLite形式のファイルに保存します。
+- Next.js側は `better-sqlite3`、FastAPI側はPython標準の `sqlite3` を使用します。
 - 初回起動時に必要なテーブルを作成します。社員名は画面の「名前の設定・管理」から登録します。
 - GitHubから取得した時点で `nippo.db` が含まれている場合は、そのファイルのデータを読み込んで使用します。
 - アプリに入力したデータは、起動しているPCの `nippo.db` に保存されます。別のPCへ自動で同期される仕組みではありません。
@@ -330,6 +330,7 @@ URL：`/plans`
 - Next.js
 - React
 - TypeScript
-- SQL.js（SQLite形式のデータ保存）
+- better-sqlite3（Next.js側のSQLite接続）
+- Python標準 sqlite3（FastAPI側のSQLite接続）
 - ExcelJS
 - Tailwind CSS
