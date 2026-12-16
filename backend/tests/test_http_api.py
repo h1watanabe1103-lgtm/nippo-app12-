@@ -47,6 +47,24 @@ class HttpApiTests(unittest.TestCase):
         self.assertEqual(save_response.status_code, 201)
         report_id = save_response.json()["reportId"]
 
+        # 同じ社員・日付で再度保存すると更新扱いになり、HTTP 200になります。
+        update_response = self.client.post(
+            "/reports",
+            json={
+                "userId": user_id,
+                "targetDate": "2026-12-16",
+                "reflection": "更新テスト",
+                "items": [
+                    {
+                        "startTime": "10:00",
+                        "endTime": "11:00",
+                        "category": "テスト",
+                    }
+                ],
+            },
+        )
+        self.assertEqual(update_response.status_code, 200)
+
         detail_response = self.client.get(f"/reports/{report_id}")
         self.assertEqual(detail_response.status_code, 200)
         self.assertEqual(detail_response.json()["report"]["items"][0]["startTime"], "09:00")
