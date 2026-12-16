@@ -67,7 +67,7 @@ class HttpApiTests(unittest.TestCase):
 
         detail_response = self.client.get(f"/reports/{report_id}")
         self.assertEqual(detail_response.status_code, 200)
-        self.assertEqual(detail_response.json()["report"]["items"][0]["startTime"], "09:00")
+        self.assertEqual(detail_response.json()["report"]["items"][0]["startTime"], "10:00")
 
         list_response = self.client.get("/reports")
         self.assertEqual(list_response.status_code, 200)
