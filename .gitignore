@@ -16,6 +16,11 @@
 /out/
 /build
 
+# Python
+**/__pycache__/
+*.py[cod]
+/backend/.venv/
+
 # misc
 .DS_Store
 *.pem
