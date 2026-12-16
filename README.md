@@ -1,7 +1,49 @@
 # 社内日報・業務計画システム
 
 社内の日報と業務計画書を入力・保存し、Excel形式で出力するためのWebアプリです。  
-Next.js、TypeScript、SQL.js（SQLite形式のデータベース）、ExcelJSを使用しています。
+Next.js、TypeScript、better-sqlite3（SQLite）、ExcelJSを使用しています。
+
+## FastAPIバックエンド（SwaggerでのAPI確認）
+
+Next.jsとは分けて、PythonのFastAPIで日報APIを起動できます。APIの保存・取得・一覧表示はSwagger UIから確認できます。
+
+### 初回セットアップ（Windows PowerShell）
+
+プロジェクト直下で次を実行します。
+
+```powershell
+cd backend
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+py -m pip install -r requirements.txt
+```
+
+### FastAPIの起動
+
+backendフォルダにいる状態で実行します。
+
+```powershell
+py -m uvicorn api.main:app --reload --port 8000
+```
+
+Swagger UI： http://127.0.0.1:8000/docs
+
+### Swaggerでの確認順序
+
+1. `POST /users` でテスト用社員を登録します。
+2. 返された社員IDを使って `POST /reports` から日報を保存します。
+3. `GET /reports/{report_id}` で保存した日報を取得します。
+4. `GET /reports` で日報一覧を確認します。日付（`target_date`）や社員ID（`user_id`）で絞り込めます。
+
+### FastAPIのDBについて
+
+- FastAPIはPython標準の `sqlite3` を使用します。
+- DBファイルはプロジェクト直下の `nippo.db` です。
+- 初回起動時に、11月版に合わせた6つのテーブルを作成します。
+- SQLの値は文字列連結せず、`?` プレースホルダで渡します。
+- DBを空にする場合はFastAPIとNext.jsを停止し、backendフォルダで `./reset-db.ps1` を実行します。確認で `YES` と入力するとDBとSQLiteの一時ファイルが削除されます。
+
+---
 
 ## 1. 起動に必要なもの
 
@@ -15,7 +57,7 @@ Next.js、TypeScript、SQL.js（SQLite形式のデータベース）、ExcelJS�
 | Webブラウザ | アプリを表示するために使用 | Google Chrome、Microsoft Edgeなど |
 
 **SQLiteやMySQLを別途インストールする必要はありません。**  
-このアプリはnpmでインストールする `sql.js` を使用します。
+Next.js側では `better-sqlite3` を使用します。FastAPI側はPython標準の `sqlite3` を使用します。
 
 また、アプリの起動だけであれば、Visual Studio CodeやMicrosoft Excelも必須ではありません。Excelファイルを開いて内容を確認する場合は、Excelなどの対応ソフトを使用してください。
 
@@ -64,7 +106,7 @@ PowerShellで次のコマンドを1行ずつ実行します。
 
 ```powershell
 cd $HOME
-git clone https://github.com/h1watanabe1103-lgtm/nippo-app.git
+git clone https://github.com/h1watanabe1103-lgtm/nippo-app12-.git
 cd nippo-app
 ```
 
@@ -72,10 +114,10 @@ cd nippo-app
 
 **GitをインストールせずにZIPで取得する場合：**
 
-1. [nippo-appのGitHubページ](https://github.com/h1watanabe1103-lgtm/nippo-app)を開きます。
+1. [nippo-appのGitHubページ](https://github.com/h1watanabe1103-lgtm/nippo-app12-)を開きます。
 2. 緑色の「Code」ボタンを押し、「Download ZIP」を選択します。
 3. ZIPファイルをダウンロードして展開します。
-4. 展開した `nippo-app-main` フォルダを開き、そのフォルダ内でPowerShell（またはターミナル）を開きます。
+4. 展開した `nippo-app12--main` フォルダを開き、そのフォルダ内でPowerShell（またはターミナル）を開きます。
 
 ZIPで取得した場合も、以降の手順は同じです。
 
@@ -90,7 +132,7 @@ Test-Path .\package-lock.json
 
 どちらも `True` と表示されれば正しいフォルダにいます。
 
-`False` と表示された場合は、`package.json` がある `nippo-app`（ZIPの場合は `nippo-app-main`）フォルダに移動してください。**この確認をせずに次へ進まないでください。**
+`False` と表示された場合は、`package.json` がある `nippo-app`（ZIPの場合は `nippo-app12--main`）フォルダに移動してください。**この確認をせずに次へ進まないでください。**
 
 ### 手順5. 必要なプログラムをインストールする
 
@@ -182,7 +224,7 @@ npm run start
 ## 6. データベースについて
 
 - データベースファイルは、プロジェクト直下の `nippo.db` です。
-- SQL.jsを使用し、データをSQLite形式のファイルに保存します。
+- Next.js側は `better-sqlite3`、FastAPI側はPython標準の `sqlite3` を使用します。
 - 初回起動時に必要なテーブルを作成します。社員名は画面の「名前の設定・管理」から登録します。
 - GitHubから取得した時点で `nippo.db` が含まれている場合は、そのファイルのデータを読み込んで使用します。
 - アプリに入力したデータは、起動しているPCの `nippo.db` に保存されます。別のPCへ自動で同期される仕組みではありません。
@@ -288,6 +330,7 @@ URL：`/plans`
 - Next.js
 - React
 - TypeScript
-- SQL.js（SQLite形式のデータ保存）
+- better-sqlite3（Next.js側のSQLite接続）
+- Python標準 sqlite3（FastAPI側のSQLite接続）
 - ExcelJS
 - Tailwind CSS
