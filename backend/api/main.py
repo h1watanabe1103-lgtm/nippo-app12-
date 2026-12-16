@@ -5,7 +5,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -343,7 +343,7 @@ def create_user(user: UserCreate):
 
 
 @app.post("/reports", status_code=201, tags=["日報"])
-def create_report(report: DailyReportCreate):
+def create_report(report: DailyReportCreate, response: Response):
     """日報と作業内容を保存します。同じ社員・日付は更新できます。"""
     with closing(get_connection()) as conn:
         try:
@@ -440,6 +440,9 @@ def create_report(report: DailyReportCreate):
                 report.overtime_minutes,
                 report.late_early_out_minutes,
             )
+            if mode == "updated":
+                response.status_code = 200
+
             return {
                 "message": "既存の日報を更新しました。" if mode == "updated" else "日報を保存しました。",
                 "reportId": report_id,
