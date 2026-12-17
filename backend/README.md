@@ -40,60 +40,76 @@ Swagger UI： http://127.0.0.1:8000/docs
 
 ## 業務計画書API
 
-業務計画書は `daily_reports` と `plan_items` に保存します。日報と同じ社員・日付のレコードを共有するため、計画書を保存・更新しても日報の入力内容は削除しません。
+旧Next.js版と同じリクエスト・レスポンス形式で、業務計画書を保存・取得します。業務計画書は `daily_reports` と `plan_items` に保存します。
 
 | Method | Path | 内容 |
 |---|---|---|
-| POST | `/plans` | 業務計画書を保存。同じ社員・日付があれば更新 |
-| GET | `/plans?targetDate=YYYY-MM-DD&userId=1` | 社員・日付を指定して取得。未登録の場合は `{"plan": null}` |
-| GET | `/plans/{plan_id}` | IDを指定して1件取得 |
-| GET | `/plans` | 業務計画書の一覧。日付・社員IDで絞り込み可能 |
-| POST | `/plans/copy-previous` | 指定日の前日分を新しい日付へ複製 |
+| POST | `/plans` | 業務計画書を保存・更新 |
+| GET | `/plans?date=YYYY-MM-DD&userId=1` | 指定した提出日・社員の計画書を取得 |
+| GET | `/plans?date=YYYY-MM-DD&userId=1&source=previous` | 提出日のカレンダー上の前日分を取得 |
+
+GETのレスポンスは旧APIと同じく、`plan`、`sourceDate`、`targetDate`、`isPrevious` を返します。該当する計画書がない場合は `plan: null` です。日付または社員IDが指定されていない場合はHTTP 400を返します。
 
 ### 保存APIのリクエスト例
 
 ```json
 {
-  "userId": 1,
   "targetDate": "2026-12-17",
+  "userId": 1,
   "proposalCount": 2,
   "resultCheckCount": 1,
   "priorityResponse": "問い合わせ対応を優先する",
-  "items": [
-    {
-      "timeSlot": 0,
-      "category": "開発",
-      "taskName": "APIの実装",
-      "estimatedMinutes": 90,
-      "deadline": "午前中",
-      "remarks": "仕様を確認する"
-    },
-    {
-      "timeSlot": 1,
-      "category": "テスト",
-      "taskName": "動作確認",
-      "estimatedMinutes": 60,
-      "deadline": "15:00",
-      "remarks": ""
-    }
-  ]
+  "slots": {
+    "1": [
+      {
+        "id": "row-morning-1",
+        "category": "開発",
+        "taskName": "APIの実装",
+        "estimatedMinutes": 90,
+        "deadline": "午前中",
+        "remarks": "仕様を確認する"
+      }
+    ],
+    "2": [
+      {
+        "id": "row-afternoon-1",
+        "category": "テスト",
+        "taskName": "動作確認",
+        "estimatedMinutes": 60,
+        "deadline": "15:00",
+        "remarks": ""
+      }
+    ],
+    "3": [
+      {
+        "id": "row-late-1",
+        "category": "",
+        "taskName": "",
+        "estimatedMinutes": null,
+        "deadline": "",
+        "remarks": ""
+      }
+    ]
+  }
 }
 ```
 
-`timeSlot` は `0:午前`、`1:午後前半`、`2:午後後半` を指定します。予定行は最大6件です。各行には作業分類と作業名が必要です。
+`slots` は時間帯ごとの配列です。キーは `1:午前`、`2:午後（前半）`、`3:午後（後半）` で、各時間帯に最大6行まで登録できます。予定行には `id`、`category`、`taskName`、`estimatedMinutes`、`deadline`、`remarks` を指定します。すべて空の行はDBに保存しません。
 
-同じ社員・日付の計画書がない場合はHTTP 201（`mode: created`）、既にある場合は更新してHTTP 200（`mode: updated`）を返します。
+作業分類は `開発`、`設計`、`調査`、`会議`、`レビュー`、`問い合わせ対応`、`その他` から選択します。作業名は200文字以内、優先対応は1,000文字以内、納期は100文字以内、備考は1,000文字以内です。入力エラーはHTTP 400と `errors` 配列で返します。
 
-### 前日分の複製APIのリクエスト例
+保存APIはHTTP 201と `message`、`reportId` を返します。同じ社員・提出日のレコードが既にある場合は、日報の所感や作業行を残したまま、KPIと業務計画書の予定だけを更新します。
 
-```json
-{
-  "userId": 1,
-  "targetDate": "2026-12-17"
-}
+### 前日分の複製
+
+前日分の複製は専用のPOSTではなく、次のGETで行います。
+
+```text
+GET /plans?date=2026-12-17&userId=1&source=previous
 ```
 
-この例では、同じ社員の2026-12-16の業務計画書を取得し、2026-12-17の計画書として保存します。複製する前日分がない場合はHTTP 404を返します。複製先に既に計画書がある場合は、その計画書を更新します。前日はカレンダー上の前日です。
+この例では、同じ社員の2026-12-16の計画書を取得します。これは画面入力欄に読み込むための取得処理であり、2026-12-17のデータをDBへ保存する処理ではありません。内容を確認してから `POST /plans` を実行して保存します。土日を飛ばさず、カレンダー上の前日を取得します。
+
 
 ## 日報API
 
