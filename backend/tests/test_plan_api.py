@@ -97,7 +97,7 @@ class BusinessPlanApiTests(unittest.TestCase):
         self.assertEqual(plan["resultCheckCount"], 2)
         self.assertEqual(plan["priorityResponse"], "問い合わせ対応を優先する")
         self.assertEqual(plan["slots"]["1"][0]["taskName"], "APIの実装")
-        self.assertEqual(plan["slots"]["2"][0]["timeSlot"] if "timeSlot" in plan["slots"]["2"][0] else 2, 2)
+        self.assertEqual(plan["slots"]["2"][0]["taskName"], "動作確認")
         self.assertEqual(plan["slots"]["3"], [])
         # 空行はDBへ保存しないため、取得結果にも含まれません。
         self.assertEqual(len(plan["slots"]["1"]), 1)
