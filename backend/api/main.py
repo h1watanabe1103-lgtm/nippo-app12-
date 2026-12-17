@@ -3,12 +3,15 @@ import re
 import sqlite3
 from contextlib import closing
 from datetime import date, timedelta
+from io import BytesIO
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
+from openpyxl import load_workbook
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -22,6 +25,7 @@ from pydantic import (
 )
 
 DB_PATH = Path(__file__).resolve().parents[2] / "nippo.db"
+TEMPLATE_PATH = Path(__file__).resolve().parents[1] / "templates" / "print-template.xlsx"
 MIN_WORK_MINUTES = 8 * 60
 MAX_WORK_MINUTES = 20 * 60
 TIME_STEP_MINUTES = 15
@@ -400,6 +404,153 @@ def validate_business_plan(value: BusinessPlanInput) -> list[str]:
                 errors.append(prefix + "備考は1000文字以内で入力してください。")
 
     return errors
+
+
+
+
+def _nth_japanese_weekday(year: int, month: int, js_weekday: int, occurrence: int) -> date:
+    """月内の第N曜日を返します。js_weekdayは日曜=0、月曜=1です。"""
+    first_day = date(year, month, 1)
+    python_weekday = (js_weekday + 6) % 7
+    offset = (python_weekday - first_day.weekday()) % 7
+    day = 1 + offset + (occurrence - 1) * 7
+    return date(year, month, day)
+
+
+def _japanese_equinox_day(year: int, spring: bool) -> int:
+    """旧Next.js版と同じ近似式で春分・秋分の日を算出します。"""
+    base = 20.8431 if spring else 23.2488
+    elapsed = year - 1980
+    return math.floor(base + 0.242194 * elapsed - math.floor(elapsed / 4))
+
+
+def _japanese_holidays(year: int) -> set[date]:
+    """旧Next.js版の祝日・国民の休日・振替休日の計算を移植しています。"""
+    fixed_holidays = {
+        date(year, 1, 1),
+        _nth_japanese_weekday(year, 1, 1, 2),
+        date(year, 2, 11),
+        date(year, 2, 23),
+        date(year, 3, _japanese_equinox_day(year, True)),
+        date(year, 4, 29),
+        date(year, 5, 3),
+        date(year, 5, 4),
+        date(year, 5, 5),
+        _nth_japanese_weekday(year, 7, 1, 3),
+        date(year, 8, 11),
+        _nth_japanese_weekday(year, 9, 1, 3),
+        date(year, 9, _japanese_equinox_day(year, False)),
+        _nth_japanese_weekday(year, 10, 1, 2),
+        date(year, 11, 3),
+        date(year, 11, 23),
+    }
+
+    citizen_holidays: set[date] = set()
+    current = date(year, 1, 1)
+    while current.year == year:
+        previous = current - timedelta(days=1)
+        following = current + timedelta(days=1)
+        if (
+            current not in fixed_holidays
+            and previous in fixed_holidays
+            and following in fixed_holidays
+        ):
+            citizen_holidays.add(current)
+        current += timedelta(days=1)
+
+    substitute_holidays: set[date] = set()
+    for holiday in fixed_holidays:
+        if holiday.weekday() != 6:
+            continue
+        candidate = holiday + timedelta(days=1)
+        while (
+            candidate in fixed_holidays
+            or candidate in citizen_holidays
+            or candidate in substitute_holidays
+        ):
+            candidate += timedelta(days=1)
+        if candidate.year == year:
+            substitute_holidays.add(candidate)
+
+    return fixed_holidays | citizen_holidays | substitute_holidays
+
+
+def get_next_japanese_business_day(target: date) -> date:
+    """指定日の翌日から、土日・日本の祝日を除いた最初の日を返します。"""
+    candidate = target + timedelta(days=1)
+    while candidate.weekday() >= 5 or candidate in _japanese_holidays(candidate.year):
+        candidate += timedelta(days=1)
+    return candidate
+
+
+def minutes_to_label(minutes: int) -> str:
+    """分数を旧Excel出力と同じ「○時間○分」の形式にします。"""
+    hours, rest = divmod(max(0, int(minutes)), 60)
+    if hours == 0:
+        return f"{rest}分"
+    if rest == 0:
+        return f"{hours}時間"
+    return f"{hours}時間{rest}分"
+
+
+def build_business_plan_excel(plan: BusinessPlanInput, user_name: str) -> BytesIO:
+    """既存Excel雛形を開き、業務計画書シートの値だけを差し替えます。"""
+    if not TEMPLATE_PATH.is_file():
+        raise FileNotFoundError(f"Excel雛形が見つかりません: {TEMPLATE_PATH}")
+
+    workbook = load_workbook(TEMPLATE_PATH)
+    try:
+        if "業務計画書" in workbook.sheetnames:
+            sheet = workbook["業務計画書"]
+        elif len(workbook.worksheets) >= 2:
+            # 旧テンプレートは1枚目が日報、2枚目が業務計画書です。
+            sheet = workbook.worksheets[1]
+        else:
+            raise ValueError("テンプレートに業務計画書シートがありません。")
+
+        target_date = date.fromisoformat(plan.target_date)
+        planned_date = get_next_japanese_business_day(target_date)
+
+        # 見出し・日付など、旧Next.js版と同じ固定セルへ値を設定します。
+        sheet["G3"] = f"：　{target_date.year}年　{target_date.month}月　{target_date.day}日"
+        sheet["G4"] = user_name
+        sheet["B5"] = f"{planned_date.month}月  {planned_date.day}日に行なう業務です"
+
+        total_minutes = 0
+        section_rows = {1: 7, 2: 14, 3: 21}
+        for band_id in (1, 2, 3):
+            tasks = plan.slots[str(band_id)]
+            for index in range(6):
+                row_number = section_rows[band_id] + index
+                task = tasks[index] if index < len(tasks) else None
+
+                # 業務計画書の値を持つセルだけを更新します。
+                sheet[f"B{row_number}"] = task.category if task else None
+                sheet[f"C{row_number}"] = task.task_name.strip() if task else None
+                sheet[f"D{row_number}"] = (
+                    minutes_to_label(int(task.estimated_minutes))
+                    if task and task.estimated_minutes is not None
+                    else None
+                )
+                sheet[f"F{row_number}"] = task.deadline.strip() if task else None
+                sheet[f"G{row_number}"] = task.remarks.strip() if task else None
+
+                # 予工数（E列）と完了有無（H列）は、テンプレート上の書式を残して空欄にします。
+                sheet[f"E{row_number}"] = None
+                sheet[f"H{row_number}"] = None
+
+                if task and task.estimated_minutes is not None:
+                    total_minutes += int(task.estimated_minutes)
+
+        # 予定時間の合計。ここもセルの値のみを変更します。
+        sheet["D28"] = minutes_to_label(total_minutes)
+
+        output = BytesIO()
+        workbook.save(output)
+        output.seek(0)
+        return output
+    finally:
+        workbook.close()
 
 
 
@@ -881,3 +1032,66 @@ async def save_business_plan(request: Request):
                 status_code=500,
             )
 
+
+
+@app.post("/plans/export", tags=["業務計画書"])
+async def export_business_plan(request: Request):
+    """雛形へ業務計画書の値を反映し、Excelファイルを返します。"""
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse(
+            {"error": "送信データを読み取れませんでした。"},
+            status_code=400,
+        )
+
+    try:
+        plan = BusinessPlanInput.model_validate(body)
+    except ValidationError:
+        return JSONResponse(
+            {"error": "業務計画データの形式が正しくありません。"},
+            status_code=400,
+        )
+
+    errors = validate_business_plan(plan)
+    if errors:
+        return JSONResponse({"errors": errors}, status_code=400)
+
+    try:
+        with closing(get_connection()) as conn:
+            user = conn.execute(
+                "SELECT name FROM users WHERE id = ?",
+                (int(plan.user_id),),
+            ).fetchone()
+
+        if user is None:
+            return JSONResponse(
+                {"error": "選択された社員が見つかりません。"},
+                status_code=404,
+            )
+
+        user_name = str(user["name"])
+        output = build_business_plan_excel(plan, user_name)
+        date_code = plan.target_date[5:7] + plan.target_date[8:10]
+        safe_user_name = re.sub(r'[<>:"|?*/\\\\]', "", user_name)
+        safe_user_name = re.sub(r"\\s+", "", safe_user_name)
+        filename = f"{date_code}業務計画書{safe_user_name}.xlsx"
+
+        return StreamingResponse(
+            output,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={
+                "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
+                "Cache-Control": "no-store",
+            },
+        )
+    except FileNotFoundError:
+        return JSONResponse(
+            {"error": "Excel雛形が見つかりません。backend/templates/print-template.xlsxを確認してください。"},
+            status_code=500,
+        )
+    except Exception:
+        return JSONResponse(
+            {"error": "業務計画書Excelの作成に失敗しました。"},
+            status_code=500,
+        )
