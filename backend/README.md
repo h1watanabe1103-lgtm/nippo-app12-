@@ -46,6 +46,7 @@ Swagger UI： http://127.0.0.1:8000/docs
 |---|---|---|
 | POST | `/plans` | 業務計画書を保存・更新 |
 | GET | `/plans?date=YYYY-MM-DD&userId=1` | 指定した提出日・社員の計画書を取得 |
+| POST | `/plans/export` | 雛形Excelへ値を反映してダウンロード |
 | GET | `/plans?date=YYYY-MM-DD&userId=1&source=previous` | 提出日のカレンダー上の前日分を取得 |
 
 GETのレスポンスは旧APIと同じく、`plan`、`sourceDate`、`targetDate`、`isPrevious` を返します。該当する計画書がない場合は `plan: null` です。日付または社員IDが指定されていない場合はHTTP 400を返します。
@@ -111,6 +112,29 @@ GET /plans?date=2026-12-17&userId=1&source=previous
 この例では、同じ社員の2026-12-16の計画書を取得します。これは画面入力欄に読み込むための取得処理であり、2026-12-17のデータをDBへ保存する処理ではありません。内容を確認してから `POST /plans` を実行して保存します。土日を飛ばさず、カレンダー上の前日を取得します。
 
 
+
+### Excel出力API
+
+`POST /plans/export` に、業務計画書画面と同じJSON形式（`targetDate`、`userId`、`proposalCount`、`resultCheckCount`、`priorityResponse`、`slots`）を送信すると、Excelファイルを返します。
+
+テンプレートは `backend/templates/print-template.xlsx` を読み込み、2枚目の「業務計画書」シートへ値だけを設定します。テンプレートのセル書式、罫線、結合、列幅などは変更しません。
+
+| セル | 出力する値 |
+|---|---|
+| G3 | 提出日（YYYY年 M月 D日） |
+| G4 | 社員名 |
+| B5 | 提出日の翌営業日（業務予定日） |
+| B7:B12、B14:B19、B21:B26 | 作業分類 |
+| C7:C12、C14:C19、C21:C26 | 作業名 |
+| D7:D12、D14:D19、D21:D26 | 所要時間（○時間○分） |
+| F7:F12、F14:F19、F21:F26 | 納期 |
+| G7:G12、G14:G19、G21:G26 | 備考 |
+| D28 | 所要時間の合計 |
+
+**予工数（E列）と完了有無（H列）は空欄**にします。テンプレート上の書式を残すため、セルの値だけを空にします。KPIは保存データとして受け取りますが、従来の業務計画書シートの出力項目には含まれていないため、このシートには書き込みません。
+
+ファイル名は `MMDD業務計画書社員名.xlsx` です。APIはExcelファイルを直接返すため、Swagger UIでは `POST /plans/export` を開き、`Try it out` からJSONを送信して確認できます。
+
 ## 日報API
 
 | Method | Path | 内容 |
@@ -144,7 +168,7 @@ backendフォルダで次を実行します。
 py -m unittest discover -s tests -v
 ```
 
-業務計画書APIの保存・更新・取得・前日分取得・入力エラーは `tests/test_plan_api.py` で確認します。
+業務計画書APIの保存・更新・取得・前日分取得・入力エラーは `tests/test_plan_api.py` で確認します。Excel出力と固定セル、予工数・完了有無の空欄、書式保持は `tests/test_plan_export.py` で確認します。
 
 ## DBについて
 
