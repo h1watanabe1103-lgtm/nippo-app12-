@@ -5,9 +5,19 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query, Response
+from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    StrictStr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 DB_PATH = Path(__file__).resolve().parents[2] / "nippo.db"
 MIN_WORK_MINUTES = 8 * 60
@@ -289,37 +299,97 @@ class DailyReportCreate(ApiModel):
 
 
 
-class PlanItemCreate(ApiModel):
-    """業務計画書の予定1行です。時間帯は0:午前、1:午後前半、2:午後後半です。"""
 
-    time_slot: int = Field(ge=0, le=2)
-    category: str = Field(min_length=1, max_length=30)
-    task_name: str = Field(min_length=1, max_length=200)
-    estimated_minutes: int = Field(default=15, ge=0)
-    deadline: str = Field(default="", max_length=50)
-    remarks: str = Field(default="", max_length=500)
-
-    @field_validator("category", "task_name")
-    @classmethod
-    def validate_plan_text(cls, value: str) -> str:
-        value = value.strip()
-        if not value:
-            raise ValueError("作業分類と作業名を入力してください。")
-        return value
+PLAN_TIME_BANDS = (1, 2, 3)
+PLAN_CATEGORIES = {
+    "開発",
+    "設計",
+    "調査",
+    "会議",
+    "レビュー",
+    "問い合わせ対応",
+    "その他",
+}
 
 
-class PlanCreate(ApiModel):
-    user_id: int = Field(gt=0)
-    target_date: date
-    proposal_count: int = Field(default=0, ge=0)
-    result_check_count: int = Field(default=0, ge=0)
-    priority_response: str = Field(default="", max_length=2000)
-    items: list[PlanItemCreate] = Field(default_factory=list, max_length=6)
+class PlanTaskInput(ApiModel):
+    id: StrictStr
+    category: StrictStr
+    task_name: StrictStr
+    estimated_minutes: StrictInt | None
+    deadline: StrictStr
+    remarks: StrictStr
 
 
-class PlanCopyPrevious(ApiModel):
-    user_id: int = Field(gt=0)
-    target_date: date
+class BusinessPlanInput(ApiModel):
+    target_date: StrictStr
+    user_id: StrictInt
+    proposal_count: StrictInt
+    result_check_count: StrictInt
+    priority_response: StrictStr
+    slots: dict[str, list[PlanTaskInput]]
+
+
+def validate_business_plan(value: BusinessPlanInput) -> list[str]:
+    """旧Next.js版と同じ入力条件で業務計画書を検証します。"""
+    errors: list[str] = []
+
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value.target_date):
+        errors.append("提出日を正しく入力してください。")
+    else:
+        try:
+            if date.fromisoformat(value.target_date).isoformat() != value.target_date:
+                errors.append("提出日が正しい日付ではありません。")
+        except ValueError:
+            errors.append("提出日が正しい日付ではありません。")
+
+    if value.user_id <= 0:
+        errors.append("氏名を選択してください。")
+    if value.proposal_count < 0:
+        errors.append("提案数は0以上の整数で入力してください。")
+    if value.result_check_count < 0:
+        errors.append("結果確認数は0以上の整数で入力してください。")
+    if len(value.priority_response) > 1000:
+        errors.append("優先対応は1000文字以内で入力してください。")
+
+    band_labels = {1: "午前", 2: "午後（前半）", 3: "午後（後半）"}
+    for band_id in PLAN_TIME_BANDS:
+        band_key = str(band_id)
+        rows = value.slots.get(band_key)
+        label = band_labels[band_id]
+        if rows is None:
+            errors.append(f"{label}の入力内容が正しくありません。")
+            continue
+        if len(rows) > 6:
+            errors.append(f"{label}は6行まで入力できます。")
+
+        for index, row in enumerate(rows, start=1):
+            has_any_value = bool(
+                row.category
+                or row.task_name.strip()
+                or row.deadline.strip()
+                or row.remarks.strip()
+                or row.estimated_minutes is not None
+            )
+            if not has_any_value:
+                continue
+
+            prefix = f"{label} {index}行目："
+            if row.category not in PLAN_CATEGORIES:
+                errors.append(prefix + "作業分類を選択してください。")
+            if not row.task_name.strip():
+                errors.append(prefix + "作業名を入力してください。")
+            if len(row.task_name) > 200:
+                errors.append(prefix + "作業名は200文字以内で入力してください。")
+            if row.estimated_minutes is None or row.estimated_minutes < 0:
+                errors.append(prefix + "所要時間は0以上の分数で入力してください。")
+            if len(row.deadline) > 100:
+                errors.append(prefix + "納期は100文字以内で入力してください。")
+            if len(row.remarks) > 1000:
+                errors.append(prefix + "備考は1000文字以内で入力してください。")
+
+    return errors
+
 
 
 def item_to_api(row: sqlite3.Row) -> dict[str, Any]:
@@ -364,40 +434,61 @@ def load_report(conn: sqlite3.Connection, report_row: sqlite3.Row) -> dict[str, 
 
 
 
-def plan_item_to_api(row: sqlite3.Row) -> dict[str, Any]:
-    """DBの予定行をcamelCaseに変換します。"""
-    return {
-        "id": str(row["id"]),
-        "timeSlot": int(row["time_slot"]),
-        "category": row["category"],
-        "taskName": row["task_name"],
-        "estimatedMinutes": int(row["estimated_minutes"] or 0),
-        "deadline": row["deadline"] or "",
-        "remarks": row["remarks"] or "",
-    }
 
+def load_business_plan(
+    conn: sqlite3.Connection,
+    user_id: int,
+    target_date: str,
+) -> dict[str, Any] | None:
+    """旧Next.js版と同じ形で、指定社員・日付の計画書を取得します。"""
+    plan_row = conn.execute(
+        """
+        SELECT id, target_date, plan_status, proposal_count,
+               result_check_count, priority_response
+        FROM daily_reports
+        WHERE user_id = ? AND target_date = ?
+        """,
+        (user_id, target_date),
+    ).fetchone()
 
-def load_plan(conn: sqlite3.Connection, plan_row: sqlite3.Row) -> dict[str, Any]:
-    """業務計画書と予定行を1件取得します。"""
-    plan_id = int(plan_row["id"])
+    if plan_row is None or plan_row["plan_status"] != "saved":
+        return None
+
+    slots: dict[str, list[dict[str, Any]]] = {"1": [], "2": [], "3": []}
     item_rows = conn.execute(
         """
-        SELECT * FROM plan_items
+        SELECT id, time_slot, category, task_name, estimated_minutes, deadline, remarks
+        FROM plan_items
         WHERE daily_report_id = ?
         ORDER BY time_slot, sort_order, id
         """,
-        (plan_id,),
+        (int(plan_row["id"]),),
     ).fetchall()
 
+    for row in item_rows:
+        band_id = int(row["time_slot"])
+        if band_id not in PLAN_TIME_BANDS:
+            continue
+        slots[str(band_id)].append(
+            {
+                "id": str(row["id"]),
+                "category": str(row["category"]),
+                "taskName": str(row["task_name"]),
+                "estimatedMinutes": int(row["estimated_minutes"] or 0),
+                "deadline": str(row["deadline"] or ""),
+                "remarks": str(row["remarks"] or ""),
+            }
+        )
+
     return {
-        "planId": plan_id,
-        "targetDate": plan_row["target_date"],
-        "userId": int(plan_row["user_id"]),
+        "reportId": int(plan_row["id"]),
+        "targetDate": str(plan_row["target_date"]),
         "proposalCount": int(plan_row["proposal_count"] or 0),
         "resultCheckCount": int(plan_row["result_check_count"] or 0),
-        "priorityResponse": plan_row["priority_response"] or "",
-        "items": [plan_item_to_api(row) for row in item_rows],
+        "priorityResponse": str(plan_row["priority_response"] or ""),
+        "slots": slots,
     }
+
 
 
 @app.post("/users", status_code=201, tags=["社員"])
@@ -589,38 +680,108 @@ def list_reports(
         return {"reports": [dict(row) for row in rows]}
 
 
-@app.post("/plans", status_code=201, tags=["業務計画書"])
-def create_plan(plan: PlanCreate, response: Response):
-    """業務計画書を保存します。同じ社員・日付の計画書は更新します。"""
-    with closing(get_connection()) as conn:
-        try:
-            user = conn.execute(
-                "SELECT id FROM users WHERE id = ?",
-                (plan.user_id,),
-            ).fetchone()
-            if user is None:
-                raise HTTPException(
-                    status_code=404,
-                    detail="社員が見つかりません。先に社員を登録してください。",
-                )
 
+@app.get("/plans", tags=["業務計画書"])
+def get_business_plan(
+    target_date: str | None = Query(default=None, alias="date"),
+    user_id: str | None = Query(default=None, alias="userId"),
+    source: str = Query(default="current"),
+):
+    """業務計画書を取得します。source=previousでカレンダー上の前日分を返します。"""
+    if (
+        target_date is None
+        or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", target_date)
+        or user_id is None
+        or not re.fullmatch(r"\d+", user_id)
+    ):
+        return JSONResponse(
+            {"error": "提出日と氏名を指定してください。"},
+            status_code=400,
+        )
+
+    try:
+        parsed_date = date.fromisoformat(target_date)
+        numeric_user_id = int(user_id)
+        if parsed_date.isoformat() != target_date or numeric_user_id <= 0:
+            raise ValueError("invalid date or user")
+    except ValueError:
+        return JSONResponse(
+            {"error": "提出日と氏名を指定してください。"},
+            status_code=400,
+        )
+
+    is_previous = source == "previous"
+    lookup_date = (
+        (parsed_date - timedelta(days=1)).isoformat()
+        if is_previous
+        else parsed_date.isoformat()
+    )
+
+    try:
+        with closing(get_connection()) as conn:
+            plan = load_business_plan(conn, numeric_user_id, lookup_date)
+        return {
+            "plan": plan,
+            "sourceDate": lookup_date,
+            "targetDate": target_date,
+            "isPrevious": is_previous,
+        }
+    except sqlite3.Error:
+        return JSONResponse(
+            {"error": "業務計画を取得できませんでした。"},
+            status_code=500,
+        )
+
+
+@app.post("/plans", status_code=201, tags=["業務計画書"])
+async def save_business_plan(request: Request):
+    """業務計画書を保存します。日報本体がある場合は内容を残して計画だけ更新します。"""
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse(
+            {"error": "送信データを読み取れませんでした。"},
+            status_code=400,
+        )
+
+    try:
+        plan = BusinessPlanInput.model_validate(body)
+    except ValidationError:
+        return JSONResponse(
+            {"error": "入力データの形式が正しくありません。"},
+            status_code=400,
+        )
+
+    errors = validate_business_plan(plan)
+    if errors:
+        return JSONResponse({"errors": errors}, status_code=400)
+
+    target_date = date.fromisoformat(plan.target_date).isoformat()
+
+    with closing(get_connection()) as conn:
+        user = conn.execute(
+            "SELECT id FROM users WHERE id = ?",
+            (plan.user_id,),
+        ).fetchone()
+        if user is None:
+            return JSONResponse(
+                {"error": "選択された社員が見つかりません。"},
+                status_code=400,
+            )
+
+        try:
+            conn.execute("BEGIN TRANSACTION")
             existing = conn.execute(
                 """
-                SELECT id, plan_status
-                FROM daily_reports
+                SELECT id FROM daily_reports
                 WHERE user_id = ? AND target_date = ?
                 """,
-                (plan.user_id, plan.target_date.isoformat()),
+                (plan.user_id, target_date),
             ).fetchone()
 
             if existing:
-                plan_id = int(existing["id"])
-                existing_items = conn.execute(
-                    "SELECT 1 FROM plan_items WHERE daily_report_id = ? LIMIT 1",
-                    (plan_id,),
-                ).fetchone()
-                was_saved = existing["plan_status"] != "draft" or existing_items is not None
-
+                report_id = int(existing["id"])
+                # 日報本文は残し、KPIと業務計画書だけを更新します。
                 conn.execute(
                     """
                     UPDATE daily_reports
@@ -633,179 +794,79 @@ def create_plan(plan: PlanCreate, response: Response):
                         plan.proposal_count,
                         plan.result_check_count,
                         plan.priority_response,
-                        plan_id,
+                        report_id,
                     ),
                 )
-                conn.execute(
-                    "DELETE FROM plan_items WHERE daily_report_id = ?",
-                    (plan_id,),
-                )
-                mode = "updated" if was_saved else "created"
             else:
                 cursor = conn.execute(
                     """
                     INSERT INTO daily_reports (
-                        user_id, target_date, proposal_count, result_check_count,
-                        priority_response, report_status, plan_status
+                        user_id, target_date, reflection, late_early_out_minutes,
+                        report_status, plan_status, proposal_count,
+                        result_check_count, priority_response
                     )
-                    VALUES (?, ?, ?, ?, ?, 'draft', 'saved')
+                    VALUES (?, ?, '', 0, 'draft', 'saved', ?, ?, ?)
                     """,
                     (
                         plan.user_id,
-                        plan.target_date.isoformat(),
+                        target_date,
                         plan.proposal_count,
                         plan.result_check_count,
                         plan.priority_response,
                     ),
                 )
-                plan_id = int(cursor.lastrowid)
-                mode = "created"
+                report_id = int(cursor.lastrowid)
 
-            for index, item in enumerate(plan.items, start=1):
-                conn.execute(
-                    """
-                    INSERT INTO plan_items (
-                        daily_report_id, time_slot, category, task_name,
-                        estimated_minutes, deadline, remarks, sort_order
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        plan_id,
-                        item.time_slot,
-                        item.category,
-                        item.task_name,
-                        item.estimated_minutes,
-                        item.deadline,
-                        item.remarks,
-                        index,
-                    ),
-                )
+            if report_id <= 0:
+                raise RuntimeError("日報IDを取得できませんでした。")
 
-            conn.commit()
-            if mode == "updated":
-                response.status_code = 200
-
-            return {
-                "message": (
-                    "既存の業務計画書を更新しました。"
-                    if mode == "updated"
-                    else "業務計画書を保存しました。"
-                ),
-                "planId": plan_id,
-                "mode": mode,
-            }
-        except HTTPException:
-            conn.rollback()
-            raise
-        except sqlite3.IntegrityError as error:
-            conn.rollback()
-            raise HTTPException(
-                status_code=409,
-                detail="業務計画書を保存できませんでした。",
-            ) from error
-
-
-@app.get("/plans", tags=["業務計画書"])
-def list_plans(
-    target_date: date | None = Query(default=None, alias="targetDate"),
-    user_id: int | None = Query(default=None, alias="userId", gt=0),
-):
-    """業務計画書を取得します。targetDateとuserIdを指定すると1件を返します。"""
-    with closing(get_connection()) as conn:
-        if target_date is not None and user_id is not None:
-            plan_row = conn.execute(
-                """
-                SELECT * FROM daily_reports
-                WHERE user_id = ? AND target_date = ? AND plan_status != 'draft'
-                """,
-                (user_id, target_date.isoformat()),
-            ).fetchone()
-            if plan_row is None:
-                return {"plan": None}
-            return {"plan": load_plan(conn, plan_row)}
-
-        rows = conn.execute(
-            """
-            SELECT
-                dr.id AS planId,
-                dr.user_id AS userId,
-                u.name AS userName,
-                dr.target_date AS targetDate,
-                dr.proposal_count AS proposalCount,
-                dr.result_check_count AS resultCheckCount,
-                dr.priority_response AS priorityResponse,
-                COUNT(pi.id) AS itemCount
-            FROM daily_reports AS dr
-            INNER JOIN users AS u ON u.id = dr.user_id
-            LEFT JOIN plan_items AS pi ON pi.daily_report_id = dr.id
-            WHERE dr.plan_status != 'draft'
-              AND (? IS NULL OR dr.target_date = ?)
-              AND (? IS NULL OR dr.user_id = ?)
-            GROUP BY dr.id
-            ORDER BY dr.target_date DESC, dr.id DESC
-            """,
-            (
-                target_date.isoformat() if target_date else None,
-                target_date.isoformat() if target_date else None,
-                user_id,
-                user_id,
-            ),
-        ).fetchall()
-        return {"plans": [dict(row) for row in rows]}
-
-
-@app.get("/plans/{plan_id}", tags=["業務計画書"])
-def get_plan(plan_id: int):
-    """業務計画書IDを指定して、計画書と予定行を1件取得します。"""
-    with closing(get_connection()) as conn:
-        plan_row = conn.execute(
-            """
-            SELECT * FROM daily_reports
-            WHERE id = ? AND plan_status != 'draft'
-            """,
-            (plan_id,),
-        ).fetchone()
-        if plan_row is None:
-            raise HTTPException(status_code=404, detail="業務計画書が見つかりません。")
-        return {"plan": load_plan(conn, plan_row)}
-
-
-@app.post("/plans/copy-previous", status_code=201, tags=["業務計画書"])
-def copy_previous_plan(request: PlanCopyPrevious, response: Response):
-    """指定日の前日分を取得し、日付を変更して業務計画書を複製します。"""
-    previous_date = request.target_date - timedelta(days=1)
-
-    with closing(get_connection()) as conn:
-        source_row = conn.execute(
-            """
-            SELECT * FROM daily_reports
-            WHERE user_id = ? AND target_date = ? AND plan_status != 'draft'
-            """,
-            (request.user_id, previous_date.isoformat()),
-        ).fetchone()
-
-        if source_row is None:
-            raise HTTPException(
-                status_code=404,
-                detail="前日分の業務計画書が見つかりません。",
+            conn.execute(
+                "DELETE FROM plan_items WHERE daily_report_id = ?",
+                (report_id,),
             )
 
-        source_plan = load_plan(conn, source_row)
+            for band_id in PLAN_TIME_BANDS:
+                tasks = plan.slots[str(band_id)]
+                for index, task in enumerate(tasks, start=1):
+                    # 完全な空行は保存しません。
+                    if (
+                        not task.category
+                        and not task.task_name.strip()
+                        and task.estimated_minutes is None
+                        and not task.deadline.strip()
+                        and not task.remarks.strip()
+                    ):
+                        continue
 
-    copied_plan = PlanCreate(
-        userId=request.user_id,
-        targetDate=request.target_date.isoformat(),
-        proposalCount=source_plan["proposalCount"],
-        resultCheckCount=source_plan["resultCheckCount"],
-        priorityResponse=source_plan["priorityResponse"],
-        items=source_plan["items"],
-    )
-    saved = create_plan(copied_plan, response)
-    return {
-        **saved,
-        "message": "前日分の業務計画書を複製しました。",
-        "sourceDate": previous_date.isoformat(),
-        "targetDate": request.target_date.isoformat(),
-    }
+                    conn.execute(
+                        """
+                        INSERT INTO plan_items (
+                            daily_report_id, time_slot, category, task_name,
+                            estimated_minutes, deadline, remarks, sort_order
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            report_id,
+                            band_id,
+                            task.category,
+                            task.task_name.strip(),
+                            task.estimated_minutes if task.estimated_minutes is not None else 0,
+                            task.deadline.strip(),
+                            task.remarks.strip(),
+                            index,
+                        ),
+                    )
+
+            conn.commit()
+            return JSONResponse(
+                {"message": "業務計画を保存しました。", "reportId": report_id},
+                status_code=201,
+            )
+        except Exception:
+            conn.rollback()
+            return JSONResponse(
+                {"error": "業務計画の保存に失敗しました。"},
+                status_code=500,
+            )
 
