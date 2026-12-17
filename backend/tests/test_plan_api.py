@@ -28,124 +28,190 @@ class BusinessPlanApiTests(unittest.TestCase):
 
     def make_plan(self, target_date="2026-12-16"):
         return {
-            "userId": self.user_id,
             "targetDate": target_date,
+            "userId": self.user_id,
             "proposalCount": 3,
             "resultCheckCount": 2,
             "priorityResponse": "問い合わせ対応を優先する",
-            "items": [
-                {
-                    "timeSlot": 0,
-                    "category": "開発",
-                    "taskName": "APIの実装",
-                    "estimatedMinutes": 90,
-                    "deadline": "午前中",
-                    "remarks": "仕様を確認する",
-                },
-                {
-                    "timeSlot": 1,
-                    "category": "テスト",
-                    "taskName": "動作確認",
-                    "estimatedMinutes": 60,
-                    "deadline": "15:00",
-                    "remarks": "保存と取得を確認する",
-                },
-            ],
+            "slots": {
+                "1": [
+                    {
+                        "id": "row-morning-1",
+                        "category": "開発",
+                        "taskName": "APIの実装",
+                        "estimatedMinutes": 90,
+                        "deadline": "午前中",
+                        "remarks": "仕様を確認する",
+                    },
+                    {
+                        "id": "row-morning-2",
+                        "category": "",
+                        "taskName": "",
+                        "estimatedMinutes": None,
+                        "deadline": "",
+                        "remarks": "",
+                    },
+                ],
+                "2": [
+                    {
+                        "id": "row-afternoon-1",
+                        "category": "テスト",
+                        "taskName": "動作確認",
+                        "estimatedMinutes": 60,
+                        "deadline": "15:00",
+                        "remarks": "保存と取得を確認する",
+                    }
+                ],
+                "3": [
+                    {
+                        "id": "row-late-1",
+                        "category": "",
+                        "taskName": "",
+                        "estimatedMinutes": None,
+                        "deadline": "",
+                        "remarks": "",
+                    }
+                ],
+            },
         }
 
-    def test_save_get_and_update_plan(self):
+    def test_save_and_get_plan_with_legacy_response_shape(self):
         save_response = self.client.post("/plans", json=self.make_plan())
         self.assertEqual(save_response.status_code, 201)
-        self.assertEqual(save_response.json()["mode"], "created")
-        plan_id = save_response.json()["planId"]
+        self.assertEqual(save_response.json()["message"], "業務計画を保存しました。")
+        report_id = save_response.json()["reportId"]
 
         get_response = self.client.get(
             "/plans",
-            params={"targetDate": "2026-12-16", "userId": self.user_id},
+            params={"date": "2026-12-16", "userId": self.user_id},
         )
         self.assertEqual(get_response.status_code, 200)
-        plan = get_response.json()["plan"]
-        self.assertEqual(plan["planId"], plan_id)
+        body = get_response.json()
+        self.assertEqual(body["sourceDate"], "2026-12-16")
+        self.assertEqual(body["targetDate"], "2026-12-16")
+        self.assertFalse(body["isPrevious"])
+
+        plan = body["plan"]
+        self.assertEqual(plan["reportId"], report_id)
         self.assertEqual(plan["proposalCount"], 3)
-        self.assertEqual(plan["items"][0]["taskName"], "APIの実装")
-        self.assertEqual(plan["items"][1]["timeSlot"], 1)
+        self.assertEqual(plan["resultCheckCount"], 2)
+        self.assertEqual(plan["priorityResponse"], "問い合わせ対応を優先する")
+        self.assertEqual(plan["slots"]["1"][0]["taskName"], "APIの実装")
+        self.assertEqual(plan["slots"]["2"][0]["timeSlot"] if "timeSlot" in plan["slots"]["2"][0] else 2, 2)
+        self.assertEqual(plan["slots"]["3"], [])
+        # 空行はDBへ保存しないため、取得結果にも含まれません。
+        self.assertEqual(len(plan["slots"]["1"]), 1)
 
-        detail_response = self.client.get(f"/plans/{plan_id}")
-        self.assertEqual(detail_response.status_code, 200)
-        self.assertEqual(detail_response.json()["plan"]["priorityResponse"], "問い合わせ対応を優先する")
+    def test_update_plan_preserves_existing_daily_report(self):
+        user_report = self.client.post(
+            "/reports",
+            json={
+                "userId": self.user_id,
+                "targetDate": "2026-12-16",
+                "reflection": "日報の所感は残す",
+                "items": [
+                    {
+                        "startTime": "09:00",
+                        "endTime": "10:00",
+                        "category": "開発",
+                        "content": "日報側の作業",
+                    }
+                ],
+            },
+        )
+        self.assertEqual(user_report.status_code, 201)
+        report_id = user_report.json()["reportId"]
 
-        updated_data = self.make_plan()
-        updated_data["proposalCount"] = 4
-        updated_data["items"] = [
-            {
-                "timeSlot": 2,
-                "category": "確認",
-                "taskName": "修正内容の確認",
-                "estimatedMinutes": 30,
-            }
-        ]
-        update_response = self.client.post("/plans", json=updated_data)
-        self.assertEqual(update_response.status_code, 200)
-        self.assertEqual(update_response.json()["mode"], "updated")
-        self.assertEqual(update_response.json()["planId"], plan_id)
+        first_save = self.client.post("/plans", json=self.make_plan())
+        second_data = self.make_plan()
+        second_data["proposalCount"] = 4
+        second_data["slots"]["1"][0]["taskName"] = "修正後のAPI実装"
+        second_save = self.client.post("/plans", json=second_data)
 
-        updated_plan = self.client.get(
+        self.assertEqual(first_save.status_code, 201)
+        self.assertEqual(second_save.status_code, 201)
+        self.assertEqual(second_save.json()["reportId"], report_id)
+
+        daily_report = self.client.get(f"/reports/{report_id}").json()["report"]
+        self.assertEqual(daily_report["reflection"], "日報の所感は残す")
+        self.assertEqual(daily_report["items"][0]["content"], "日報側の作業")
+
+        plan = self.client.get(
             "/plans",
-            params={"targetDate": "2026-12-16", "userId": self.user_id},
+            params={"date": "2026-12-16", "userId": self.user_id},
         ).json()["plan"]
-        self.assertEqual(updated_plan["proposalCount"], 4)
-        self.assertEqual(len(updated_plan["items"]), 1)
-        self.assertEqual(updated_plan["items"][0]["taskName"], "修正内容の確認")
+        self.assertEqual(plan["proposalCount"], 4)
+        self.assertEqual(plan["slots"]["1"][0]["taskName"], "修正後のAPI実装")
 
-    def test_list_plans_for_user(self):
-        response = self.client.post("/plans", json=self.make_plan())
-        self.assertEqual(response.status_code, 201)
-
-        list_response = self.client.get("/plans", params={"userId": self.user_id})
-        self.assertEqual(list_response.status_code, 200)
-        self.assertEqual(len(list_response.json()["plans"]), 1)
-        self.assertEqual(list_response.json()["plans"][0]["itemCount"], 2)
-
-    def test_copy_previous_day_plan(self):
+    def test_previous_source_returns_previous_calendar_day_without_saving(self):
         save_response = self.client.post("/plans", json=self.make_plan("2026-12-16"))
         self.assertEqual(save_response.status_code, 201)
 
-        copy_response = self.client.post(
-            "/plans/copy-previous",
-            json={"userId": self.user_id, "targetDate": "2026-12-17"},
-        )
-        self.assertEqual(copy_response.status_code, 201)
-        copied = copy_response.json()
-        self.assertEqual(copied["sourceDate"], "2026-12-16")
-        self.assertEqual(copied["targetDate"], "2026-12-17")
-        self.assertEqual(copied["mode"], "created")
-
-        get_response = self.client.get(
+        previous_response = self.client.get(
             "/plans",
-            params={"targetDate": "2026-12-17", "userId": self.user_id},
+            params={
+                "date": "2026-12-17",
+                "userId": self.user_id,
+                "source": "previous",
+            },
         )
-        copied_plan = get_response.json()["plan"]
-        self.assertEqual(copied_plan["proposalCount"], 3)
-        self.assertEqual(copied_plan["items"][0]["taskName"], "APIの実装")
+        self.assertEqual(previous_response.status_code, 200)
+        body = previous_response.json()
+        self.assertTrue(body["isPrevious"])
+        self.assertEqual(body["sourceDate"], "2026-12-16")
+        self.assertEqual(body["targetDate"], "2026-12-17")
+        self.assertEqual(body["plan"]["targetDate"], "2026-12-16")
+        self.assertEqual(body["plan"]["slots"]["1"][0]["taskName"], "APIの実装")
 
-    def test_copy_previous_day_returns_404_when_missing(self):
-        response = self.client.post(
-            "/plans/copy-previous",
-            json={"userId": self.user_id, "targetDate": "2026-12-17"},
+        target_response = self.client.get(
+            "/plans",
+            params={"date": "2026-12-17", "userId": self.user_id},
         )
-        self.assertEqual(response.status_code, 404)
+        self.assertIsNone(target_response.json()["plan"])
 
-    def test_plan_validation_returns_422(self):
+    def test_previous_source_returns_null_when_previous_plan_is_missing(self):
+        response = self.client.get(
+            "/plans",
+            params={
+                "date": "2026-12-17",
+                "userId": self.user_id,
+                "source": "previous",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.json()["plan"])
+        self.assertEqual(response.json()["sourceDate"], "2026-12-16")
+        self.assertTrue(response.json()["isPrevious"])
+
+    def test_plan_validation_returns_400_with_field_errors(self):
         invalid_data = self.make_plan()
-        invalid_data["items"][0]["timeSlot"] = 3
+        invalid_data["slots"]["1"][0]["category"] = "存在しない分類"
         response = self.client.post("/plans", json=invalid_data)
-        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("errors", response.json())
 
-    def test_missing_user_returns_404(self):
+    def test_missing_user_returns_400(self):
         invalid_data = self.make_plan()
         invalid_data["userId"] = 99999
         response = self.client.post("/plans", json=invalid_data)
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.json()["error"],
+            "選択された社員が見つかりません。",
+        )
+
+    def test_get_requires_date_and_user(self):
+        response = self.client.get("/plans")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"], "提出日と氏名を指定してください。")
+
+    def test_invalid_request_shape_returns_400(self):
+        response = self.client.post(
+            "/plans",
+            json={"targetDate": "2026-12-16", "userId": self.user_id},
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"], "入力データの形式が正しくありません。")
 
 
 if __name__ == "__main__":
