@@ -1073,8 +1073,11 @@ async def export_business_plan(request: Request):
         user_name = str(user["name"])
         output = build_business_plan_excel(plan, user_name)
         date_code = plan.target_date[5:7] + plan.target_date[8:10]
-        safe_user_name = re.sub(r'[<>:"|?*/\\\\]', "", user_name)
-        safe_user_name = re.sub(r"\\s+", "", safe_user_name)
+        safe_user_name = "".join(
+            character for character in user_name
+            if character not in '<>:"/\\|?*'
+        )
+        safe_user_name = "".join(safe_user_name.split())
         filename = f"{date_code}業務計画書{safe_user_name}.xlsx"
 
         return StreamingResponse(
