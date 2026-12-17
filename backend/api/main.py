@@ -1,3 +1,4 @@
+import math
 import re
 import sqlite3
 from contextlib import closing
@@ -12,6 +13,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictFloat,
     StrictInt,
     StrictStr,
     ValidationError,
@@ -316,18 +318,27 @@ class PlanTaskInput(ApiModel):
     id: StrictStr
     category: StrictStr
     task_name: StrictStr
-    estimated_minutes: StrictInt | None
+    estimated_minutes: StrictInt | StrictFloat | None
     deadline: StrictStr
     remarks: StrictStr
 
 
 class BusinessPlanInput(ApiModel):
     target_date: StrictStr
-    user_id: StrictInt
-    proposal_count: StrictInt
-    result_check_count: StrictInt
+    user_id: StrictInt | StrictFloat
+    proposal_count: StrictInt | StrictFloat
+    result_check_count: StrictInt | StrictFloat
     priority_response: StrictStr
     slots: dict[str, list[PlanTaskInput]]
+
+
+def is_integer_number(value: int | float) -> bool:
+    """JavaScriptのNumber.isIntegerと同様に整数値か確認します。"""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return True
+    return isinstance(value, float) and math.isfinite(value) and value.is_integer()
 
 
 def validate_business_plan(value: BusinessPlanInput) -> list[str]:
@@ -343,11 +354,11 @@ def validate_business_plan(value: BusinessPlanInput) -> list[str]:
         except ValueError:
             errors.append("提出日が正しい日付ではありません。")
 
-    if value.user_id <= 0:
+    if not is_integer_number(value.user_id) or value.user_id <= 0:
         errors.append("氏名を選択してください。")
-    if value.proposal_count < 0:
+    if not is_integer_number(value.proposal_count) or value.proposal_count < 0:
         errors.append("提案数は0以上の整数で入力してください。")
-    if value.result_check_count < 0:
+    if not is_integer_number(value.result_check_count) or value.result_check_count < 0:
         errors.append("結果確認数は0以上の整数で入力してください。")
     if len(value.priority_response) > 1000:
         errors.append("優先対応は1000文字以内で入力してください。")
@@ -381,7 +392,7 @@ def validate_business_plan(value: BusinessPlanInput) -> list[str]:
                 errors.append(prefix + "作業名を入力してください。")
             if len(row.task_name) > 200:
                 errors.append(prefix + "作業名は200文字以内で入力してください。")
-            if row.estimated_minutes is None or row.estimated_minutes < 0:
+            if row.estimated_minutes is None or not is_integer_number(row.estimated_minutes) or row.estimated_minutes < 0:
                 errors.append(prefix + "所要時間は0以上の分数で入力してください。")
             if len(row.deadline) > 100:
                 errors.append(prefix + "納期は100文字以内で入力してください。")
@@ -761,7 +772,7 @@ async def save_business_plan(request: Request):
     with closing(get_connection()) as conn:
         user = conn.execute(
             "SELECT id FROM users WHERE id = ?",
-            (plan.user_id,),
+            (int(plan.user_id),),
         ).fetchone()
         if user is None:
             return JSONResponse(
@@ -776,7 +787,7 @@ async def save_business_plan(request: Request):
                 SELECT id FROM daily_reports
                 WHERE user_id = ? AND target_date = ?
                 """,
-                (plan.user_id, target_date),
+                (int(plan.user_id), target_date),
             ).fetchone()
 
             if existing:
@@ -791,8 +802,8 @@ async def save_business_plan(request: Request):
                     WHERE id = ?
                     """,
                     (
-                        plan.proposal_count,
-                        plan.result_check_count,
+                        int(plan.proposal_count),
+                        int(plan.result_check_count),
                         plan.priority_response,
                         report_id,
                     ),
@@ -808,10 +819,10 @@ async def save_business_plan(request: Request):
                     VALUES (?, ?, '', 0, 'draft', 'saved', ?, ?, ?)
                     """,
                     (
-                        plan.user_id,
+                        int(plan.user_id),
                         target_date,
-                        plan.proposal_count,
-                        plan.result_check_count,
+                        int(plan.proposal_count),
+                        int(plan.result_check_count),
                         plan.priority_response,
                     ),
                 )
@@ -851,7 +862,7 @@ async def save_business_plan(request: Request):
                             band_id,
                             task.category,
                             task.task_name.strip(),
-                            task.estimated_minutes if task.estimated_minutes is not None else 0,
+                            int(task.estimated_minutes) if task.estimated_minutes is not None else 0,
                             task.deadline.strip(),
                             task.remarks.strip(),
                             index,
