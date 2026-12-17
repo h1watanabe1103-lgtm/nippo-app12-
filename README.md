@@ -5,7 +5,7 @@ Next.js、TypeScript、better-sqlite3（SQLite）、ExcelJSを使用していま
 
 ## FastAPIバックエンド（SwaggerでのAPI確認）
 
-Next.jsとは分けて、PythonのFastAPIで日報APIを起動できます。APIの保存・取得・一覧表示はSwagger UIから確認できます。
+Next.jsとは分けて、PythonのFastAPIで日報APIと業務計画書APIを起動できます。保存・取得・一覧・前日分の複製はSwagger UIから確認できます。
 
 ### 初回セットアップ（Windows PowerShell）
 
@@ -28,20 +28,34 @@ py -m uvicorn api.main:app --reload --port 8000
 
 Swagger UI： http://127.0.0.1:8000/docs
 
-### Swaggerでの確認順序
+### 業務計画書API
+
+| Method | Path | 内容 |
+|---|---|---|
+| POST | `/plans` | 保存。同じ社員・日付の計画書があれば更新 |
+| GET | `/plans?targetDate=2026-12-17&userId=1` | 社員・日付を指定して取得 |
+| GET | `/plans/{plan_id}` | IDを指定して取得 |
+| GET | `/plans` | 一覧取得。日付・社員IDで絞り込み可能 |
+| POST | `/plans/copy-previous` | 指定日の前日分を複製 |
+
+保存時はKPI（提案件数・結果確認件数・優先対応内容）と予定行（時間帯・作業分類・作業名・見積時間・期限・備考）を扱います。前日分の複製では、同じ社員のカレンダー上の前日を取得し、指定日に保存します。複製先に計画書がある場合は更新します。
+
+### 日報API
 
 1. `POST /users` でテスト用社員を登録します。
 2. 返された社員IDを使って `POST /reports` から日報を保存します。
 3. `GET /reports/{report_id}` で保存した日報を取得します。
-4. `GET /reports` で日報一覧を確認します。日付（`target_date`）や社員ID（`user_id`）で絞り込めます。
+4. `GET /reports` で日報一覧を確認します。日付（`targetDate`）や社員ID（`userId`）で絞り込めます。
 
 ### FastAPIのDBについて
 
 - FastAPIはPython標準の `sqlite3` を使用します。
 - DBファイルはプロジェクト直下の `nippo.db` です。
-- 初回起動時に、11月版に合わせた6つのテーブルを作成します。
+- 日報と業務計画書は既存の `daily_reports`、`report_items`、`plan_items` テーブルを使用します。
 - SQLの値は文字列連結せず、`?` プレースホルダで渡します。
 - DBを空にする場合はFastAPIとNext.jsを停止し、backendフォルダで `./reset-db.ps1` を実行します。確認で `YES` と入力するとDBとSQLiteの一時ファイルが削除されます。
+
+詳しいリクエスト例と入力条件は `backend/README.md` を確認してください。
 
 ---
 
