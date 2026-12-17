@@ -15,9 +15,9 @@ MAX_WORK_MINUTES = 20 * 60
 TIME_STEP_MINUTES = 15
 
 app = FastAPI(
-    title="日報管理API",
-    description="日報の保存・取得・一覧表示を行うAPIです。入力チェックと時間集計も行います。",
-    version="1.1.0",
+    title="日報・業務計画書API",
+    description="日報と業務計画書の保存・取得・複製を行うAPIです。入力チェックと時間集計も行います。",
+    version="1.2.0",
 )
 
 # Next.js（localhost:3000）からFastAPI（localhost:8000）を呼び出せるようにします。
