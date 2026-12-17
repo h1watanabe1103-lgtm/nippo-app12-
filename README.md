@@ -5,7 +5,7 @@ Next.js、TypeScript、better-sqlite3（SQLite）、ExcelJSを使用していま
 
 ## FastAPIバックエンド（SwaggerでのAPI確認）
 
-Next.jsとは分けて、PythonのFastAPIで日報APIと業務計画書APIを起動できます。保存・取得・一覧・前日分の複製はSwagger UIから確認できます。
+Next.jsとは分けて、PythonのFastAPIで日報APIと業務計画書APIを起動できます。業務計画書の保存・取得・前日分の読み込みはSwagger UIから確認できます。
 
 ### 初回セットアップ（Windows PowerShell）
 
