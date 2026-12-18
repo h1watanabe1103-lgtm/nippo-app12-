@@ -46,8 +46,14 @@ app.add_middleware(
 )
 
 
+# ------------------------------------------------------------
+# データベース
+# ------------------------------------------------------------
+
 def get_connection():
     """SQLiteに接続します。SQLに値を渡す場合は ? を使用します。"""
+    # with closing(get_connection()) as conn: と書くと、
+    # withの処理が終わったときにDB接続も自動で閉じられます。
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
@@ -149,18 +155,42 @@ def startup_event():
     create_tables()
 
 
+# ------------------------------------------------------------
+# 時刻の計算
+# ------------------------------------------------------------
+
 def time_to_minutes(value: str) -> int:
-    """HH:MM形式の時刻を分に変換します。入力チェック済みの値を想定します。"""
-    match = re.fullmatch(r"(\d{2}):(\d{2})", value)
-    if not match:
+    """HH:MMの時刻を分に変換します。"""
+    # 例：「09:30」を「570分」に変換します。
+    if len(value) != 5 or value[2] != ":":
         raise ValueError("時刻はHH:MM形式で入力してください。")
-    return int(match.group(1)) * 60 + int(match.group(2))
+
+    hour_text = value[:2]
+    minute_text = value[3:]
+
+    if not hour_text.isdigit() or not minute_text.isdigit():
+        raise ValueError("時刻はHH:MM形式で入力してください。")
+
+    hours = int(hour_text)
+    minutes = int(minute_text)
+
+    if hours > 23 or minutes > 59:
+        raise ValueError("正しい時刻を入力してください。")
+
+    total_minutes = hours * 60 + minutes
+    return total_minutes
 
 
 def format_minutes(total_minutes: int) -> str:
-    """分数を「○時間○分」の文字列にします。"""
-    safe_minutes = max(0, int(total_minutes))
-    hours, minutes = divmod(safe_minutes, 60)
+    """分を「○時間○分」の形にします。"""
+    safe_minutes = int(total_minutes)
+
+    if safe_minutes < 0:
+        safe_minutes = 0
+
+    hours = safe_minutes // 60
+    minutes = safe_minutes % 60
+
     return f"{hours}時間{minutes:02d}分"
 
 
@@ -171,28 +201,59 @@ def calculate_summary(
     late_early_out_minutes: int,
 ) -> dict[str, int | str]:
     """作業時間、早出・残業、正味時間、アイドル時間を計算します。"""
-    durations: list[tuple[int, int]] = []
+    work_minutes = 0
+    first_start = None
+    last_end = None
+
+    # 作業を1件ずつ確認して、時間を合計します。
     for item in items:
+        # 入力データとDBから取得したデータの両方に対応します。
         if isinstance(item, dict):
             start_time = item.get("start_time", item.get("startTime", ""))
             end_time = item.get("end_time", item.get("endTime", ""))
         else:
             start_time = item.start_time
             end_time = item.end_time
+
         start = time_to_minutes(start_time)
         end = time_to_minutes(end_time)
-        durations.append((start, end))
 
-    work_minutes = sum(end - start for start, end in durations)
-    early_total = max(0, int(early_minutes))
-    overtime_total = max(0, int(overtime_minutes))
-    first_start = min((start for start, _ in durations), default=0)
-    last_end = max((end for _, end in durations), default=0)
-    idle_minutes = max(0, last_end - first_start - work_minutes)
-    net_work_minutes = max(0, work_minutes - int(late_early_out_minutes))
+        work_minutes = work_minutes + (end - start)
+
+        if first_start is None or start < first_start:
+            first_start = start
+
+        if last_end is None or end > last_end:
+            last_end = end
+
+    # 作業がない場合は開始と終了を0分として扱います。
+    if first_start is None:
+        first_start = 0
+
+    if last_end is None:
+        last_end = 0
+
+    early_total = int(early_minutes)
+    overtime_total = int(overtime_minutes)
+    late_early_out_total = int(late_early_out_minutes)
+
+    if early_total < 0:
+        early_total = 0
+
+    if overtime_total < 0:
+        overtime_total = 0
+
+    idle_minutes = last_end - first_start - work_minutes
+    if idle_minutes < 0:
+        idle_minutes = 0
+
+    net_work_minutes = work_minutes - late_early_out_total
+    if net_work_minutes < 0:
+        net_work_minutes = 0
+
     early_overtime = early_total + overtime_total
 
-    return {
+    summary = {
         "workMinutes": work_minutes,
         "workTime": format_minutes(work_minutes),
         "earlyMinutes": early_total,
@@ -205,16 +266,32 @@ def calculate_summary(
         "idleTime": format_minutes(idle_minutes),
     }
 
+    return summary
+
+
+def to_camel_case(name: str) -> str:
+    """Pythonの名前をNext.jsで使う名前に変換します。"""
+    words = name.split("_")
+    new_name = words[0]
+
+    # 例：「user_id」を「userId」にします。
+    for word in words[1:]:
+        new_name = new_name + word.capitalize()
+
+    return new_name
+
 
 class ApiModel(BaseModel):
     # Next.js側のcamelCaseとPython側のsnake_caseの両方を受け付けます。
     model_config = ConfigDict(
-        alias_generator=lambda name: re.sub(
-            r"_([a-z])", lambda match: match.group(1).upper(), name
-        ),
+        alias_generator=to_camel_case,
         populate_by_name=True,
     )
 
+
+# ------------------------------------------------------------
+# 入力データのチェック（Pydantic）
+# ------------------------------------------------------------
 
 class UserCreate(ApiModel):
     name: str = Field(min_length=1, max_length=50)
@@ -240,19 +317,32 @@ class WorkItemCreate(ApiModel):
     @field_validator("start_time", "end_time")
     @classmethod
     def validate_time(cls, value: str) -> str:
-        match = re.fullmatch(r"(\d{2}):(\d{2})", value)
-        if not match:
+        # まず、時刻が「HH:MM」の形になっているか確認します。
+        if len(value) != 5 or value[2] != ":":
             raise ValueError("開始時刻と終了時刻はHH:MM形式で入力してください。")
-        hours = int(match.group(1))
-        minutes = int(match.group(2))
-        if minutes > 59 or hours > 23:
+
+        hour_text = value[:2]
+        minute_text = value[3:]
+
+        if not hour_text.isdigit() or not minute_text.isdigit():
+            raise ValueError("開始時刻と終了時刻はHH:MM形式で入力してください。")
+
+        hours = int(hour_text)
+        minutes = int(minute_text)
+
+        if hours > 23 or minutes > 59:
             raise ValueError("正しい時刻を入力してください。")
-        total = hours * 60 + minutes
-        if total < MIN_WORK_MINUTES or total > MAX_WORK_MINUTES:
+
+        total_minutes = hours * 60 + minutes
+
+        if total_minutes < MIN_WORK_MINUTES or total_minutes > MAX_WORK_MINUTES:
             raise ValueError("時刻は8:00〜20:00の範囲で入力してください。")
-        if total % TIME_STEP_MINUTES != 0:
+
+        if total_minutes % TIME_STEP_MINUTES != 0:
             raise ValueError("時刻は15分単位で入力してください。")
+
         return value
+
 
     @field_validator("category")
     @classmethod
@@ -290,21 +380,32 @@ class DailyReportCreate(ApiModel):
 
     @model_validator(mode="after")
     def validate_no_overlap(self):
-        sorted_items = sorted(
-            enumerate(self.items, start=1),
-            key=lambda pair: time_to_minutes(pair[1].start_time),
-        )
-        for index in range(1, len(sorted_items)):
-            previous_number, previous = sorted_items[index - 1]
-            current_number, current = sorted_items[index]
-            if time_to_minutes(current.start_time) < time_to_minutes(previous.end_time):
-                raise ValueError(
-                    f"{previous_number}行目と{current_number}行目の作業時間が重なっています。"
-                )
+        # 作業行を2件ずつ比べて、時間が重なっていないか確認します。
+        for first_index in range(len(self.items)):
+            first_item = self.items[first_index]
+            first_start = time_to_minutes(first_item.start_time)
+            first_end = time_to_minutes(first_item.end_time)
+
+            for second_index in range(first_index + 1, len(self.items)):
+                second_item = self.items[second_index]
+                second_start = time_to_minutes(second_item.start_time)
+                second_end = time_to_minutes(second_item.end_time)
+
+                # 2つの作業時間が重なっているかを確認します。
+                if first_start < second_end and second_start < first_end:
+                    first_line = first_index + 1
+                    second_line = second_index + 1
+                    raise ValueError(
+                        f"{first_line}行目と{second_line}行目の作業時間が重なっています。"
+                    )
+
         return self
 
 
 
+# ------------------------------------------------------------
+# 業務計画書の入力チェック
+# ------------------------------------------------------------
 
 PLAN_TIME_BANDS = (1, 2, 3)
 PLAN_CATEGORIES = {
@@ -337,74 +438,124 @@ class BusinessPlanInput(ApiModel):
 
 
 def is_integer_number(value: int | float) -> bool:
-    """JavaScriptのNumber.isIntegerと同様に整数値か確認します。"""
+    """小数ではなく整数として使える数か確認します。"""
     if isinstance(value, bool):
         return False
+
     if isinstance(value, int):
         return True
-    return isinstance(value, float) and math.isfinite(value) and value.is_integer()
+
+    if isinstance(value, float):
+        if math.isfinite(value) and value.is_integer():
+            return True
+
+    return False
 
 
 def validate_business_plan(value: BusinessPlanInput) -> list[str]:
-    """旧Next.js版と同じ入力条件で業務計画書を検証します。"""
-    errors: list[str] = []
+    """業務計画書に入力された内容を確認します。"""
+    errors = []
 
-    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value.target_date):
+    # 提出日が正しい日付か確認します。
+    date_format = re.fullmatch(r"\d{4}-\d{2}-\d{2}", value.target_date)
+
+    if date_format is None:
         errors.append("提出日を正しく入力してください。")
     else:
         try:
-            if date.fromisoformat(value.target_date).isoformat() != value.target_date:
+            check_date = date.fromisoformat(value.target_date)
+
+            if check_date.isoformat() != value.target_date:
                 errors.append("提出日が正しい日付ではありません。")
         except ValueError:
             errors.append("提出日が正しい日付ではありません。")
 
-    if not is_integer_number(value.user_id) or value.user_id <= 0:
+    # 社員ID、件数、優先対応の入力を確認します。
+    if not is_integer_number(value.user_id):
         errors.append("氏名を選択してください。")
-    if not is_integer_number(value.proposal_count) or value.proposal_count < 0:
+    elif value.user_id <= 0:
+        errors.append("氏名を選択してください。")
+
+    if not is_integer_number(value.proposal_count):
         errors.append("提案数は0以上の整数で入力してください。")
-    if not is_integer_number(value.result_check_count) or value.result_check_count < 0:
+    elif value.proposal_count < 0:
+        errors.append("提案数は0以上の整数で入力してください。")
+
+    if not is_integer_number(value.result_check_count):
         errors.append("結果確認数は0以上の整数で入力してください。")
+    elif value.result_check_count < 0:
+        errors.append("結果確認数は0以上の整数で入力してください。")
+
     if len(value.priority_response) > 1000:
         errors.append("優先対応は1000文字以内で入力してください。")
 
-    band_labels = {1: "午前", 2: "午後（前半）", 3: "午後（後半）"}
+    # 3つの時間帯を順番に確認します。
+    band_labels = {
+        1: "午前",
+        2: "午後（前半）",
+        3: "午後（後半）",
+    }
+
     for band_id in PLAN_TIME_BANDS:
         band_key = str(band_id)
         rows = value.slots.get(band_key)
         label = band_labels[band_id]
+
         if rows is None:
             errors.append(f"{label}の入力内容が正しくありません。")
             continue
+
         if len(rows) > 6:
             errors.append(f"{label}は6行まで入力できます。")
 
+        # その行に何か入力されているか調べます。
         for index, row in enumerate(rows, start=1):
-            has_any_value = bool(
-                row.category
-                or row.task_name.strip()
-                or row.deadline.strip()
-                or row.remarks.strip()
-                or row.estimated_minutes is not None
-            )
+            has_any_value = False
+
+            if row.category != "":
+                has_any_value = True
+
+            if row.task_name.strip() != "":
+                has_any_value = True
+
+            if row.deadline.strip() != "":
+                has_any_value = True
+
+            if row.remarks.strip() != "":
+                has_any_value = True
+
+            if row.estimated_minutes is not None:
+                has_any_value = True
+
+            # 何も入力されていない行はチェックを飛ばします。
             if not has_any_value:
                 continue
 
             prefix = f"{label} {index}行目："
+
             if row.category not in PLAN_CATEGORIES:
                 errors.append(prefix + "作業分類を選択してください。")
-            if not row.task_name.strip():
+
+            if row.task_name.strip() == "":
                 errors.append(prefix + "作業名を入力してください。")
+
             if len(row.task_name) > 200:
                 errors.append(prefix + "作業名は200文字以内で入力してください。")
-            if row.estimated_minutes is None or not is_integer_number(row.estimated_minutes) or row.estimated_minutes < 0:
+
+            if row.estimated_minutes is None:
                 errors.append(prefix + "所要時間は0以上の分数で入力してください。")
+            elif not is_integer_number(row.estimated_minutes):
+                errors.append(prefix + "所要時間は0以上の分数で入力してください。")
+            elif row.estimated_minutes < 0:
+                errors.append(prefix + "所要時間は0以上の分数で入力してください。")
+
             if len(row.deadline) > 100:
                 errors.append(prefix + "納期は100文字以内で入力してください。")
+
             if len(row.remarks) > 1000:
                 errors.append(prefix + "備考は1000文字以内で入力してください。")
 
     return errors
-
 
 
 
@@ -419,7 +570,10 @@ def _nth_japanese_weekday(year: int, month: int, js_weekday: int, occurrence: in
 
 def _japanese_equinox_day(year: int, spring: bool) -> int:
     """旧Next.js版と同じ近似式で春分・秋分の日を算出します。"""
-    base = 20.8431 if spring else 23.2488
+    if spring:
+        base = 20.8431
+    else:
+        base = 23.2488
     elapsed = year - 1980
     return math.floor(base + 0.242194 * elapsed - math.floor(elapsed / 4))
 
@@ -484,13 +638,23 @@ def get_next_japanese_business_day(target: date) -> date:
 
 
 def minutes_to_label(minutes: int) -> str:
-    """分数を旧Excel出力と同じ「○時間○分」の形式にします。"""
-    hours, rest = divmod(max(0, int(minutes)), 60)
+    """分を「○時間○分」の形にします。"""
+    safe_minutes = int(minutes)
+
+    if safe_minutes < 0:
+        safe_minutes = 0
+
+    hours = safe_minutes // 60
+    rest = safe_minutes % 60
+
     if hours == 0:
         return f"{rest}分"
+
     if rest == 0:
         return f"{hours}時間"
+
     return f"{hours}時間{rest}分"
+
 
 
 def build_business_plan_excel(plan: BusinessPlanInput, user_name: str) -> BytesIO:
@@ -517,32 +681,53 @@ def build_business_plan_excel(plan: BusinessPlanInput, user_name: str) -> BytesI
         sheet["B5"] = f"{planned_date.month}月  {planned_date.day}日に行なう業務です"
 
         total_minutes = 0
-        section_rows = {1: 7, 2: 14, 3: 21}
+
+        # Excelの各時間帯で、入力できる6行を順番に確認します。
+        section_rows = {
+            1: 7,
+            2: 14,
+            3: 21,
+        }
+
         for band_id in (1, 2, 3):
             tasks = plan.slots[str(band_id)]
+
             for index in range(6):
                 row_number = section_rows[band_id] + index
-                task = tasks[index] if index < len(tasks) else None
 
-                # 業務計画書の値を持つセルだけを更新します。
-                sheet[f"B{row_number}"] = task.category if task else None
-                sheet[f"C{row_number}"] = task.task_name.strip() if task else None
-                sheet[f"D{row_number}"] = (
-                    minutes_to_label(int(task.estimated_minutes))
-                    if task and task.estimated_minutes is not None
-                    else None
-                )
-                sheet[f"F{row_number}"] = task.deadline.strip() if task else None
-                sheet[f"G{row_number}"] = task.remarks.strip() if task else None
+                # 入力された作業があるか確認します。
+                task = None
+                if index < len(tasks):
+                    task = tasks[index]
 
-                # 予工数（E列）と完了有無（H列）は、テンプレート上の書式を残して空欄にします。
+                if task is None:
+                    sheet[f"B{row_number}"] = None
+                    sheet[f"C{row_number}"] = None
+                    sheet[f"D{row_number}"] = None
+                    sheet[f"F{row_number}"] = None
+                    sheet[f"G{row_number}"] = None
+                else:
+                    sheet[f"B{row_number}"] = task.category
+                    sheet[f"C{row_number}"] = task.task_name.strip()
+
+                    if task.estimated_minutes is None:
+                        sheet[f"D{row_number}"] = None
+                    else:
+                        minutes_label = minutes_to_label(int(task.estimated_minutes))
+                        sheet[f"D{row_number}"] = minutes_label
+
+                    sheet[f"F{row_number}"] = task.deadline.strip()
+                    sheet[f"G{row_number}"] = task.remarks.strip()
+
+                    if task.estimated_minutes is not None:
+                        total_minutes = total_minutes + int(task.estimated_minutes)
+
+                # 予工数（E列）と完了有無（H列）は空欄にします。
+                # セルの書式はテンプレートに残します。
                 sheet[f"E{row_number}"] = None
                 sheet[f"H{row_number}"] = None
 
-                if task and task.estimated_minutes is not None:
-                    total_minutes += int(task.estimated_minutes)
-
-        # 予定時間の合計。ここもセルの値のみを変更します。
+        # 予定時間の合計を設定します。
         sheet["D28"] = minutes_to_label(total_minutes)
 
         output = BytesIO()
@@ -553,6 +738,10 @@ def build_business_plan_excel(plan: BusinessPlanInput, user_name: str) -> BytesI
         workbook.close()
 
 
+
+# ------------------------------------------------------------
+# データベースの内容を画面用データに変換
+# ------------------------------------------------------------
 
 def item_to_api(row: sqlite3.Row) -> dict[str, Any]:
     """DBの作業行をNext.js画面でも利用しやすいcamelCaseに変換します。"""
@@ -569,12 +758,20 @@ def item_to_api(row: sqlite3.Row) -> dict[str, Any]:
 
 
 def load_report(conn: sqlite3.Connection, report_row: sqlite3.Row) -> dict[str, Any]:
+    """日報1件と、その日報に登録されている作業を取得します。"""
     report_id = int(report_row["id"])
+
     item_rows = conn.execute(
         "SELECT * FROM report_items WHERE daily_report_id = ? ORDER BY sort_order, id",
         (report_id,),
     ).fetchall()
-    items = [item_to_api(row) for row in item_rows]
+
+    # 作業データを1件ずつ画面用の形に変換します。
+    items = []
+    for row in item_rows:
+        item = item_to_api(row)
+        items.append(item)
+
     summary = calculate_summary(
         items,
         int(report_row["early_minutes"] or 0),
@@ -582,7 +779,7 @@ def load_report(conn: sqlite3.Connection, report_row: sqlite3.Row) -> dict[str, 
         int(report_row["late_early_out_minutes"] or 0),
     )
 
-    return {
+    report = {
         "reportId": report_id,
         "targetDate": report_row["target_date"],
         "userId": int(report_row["user_id"]),
@@ -594,6 +791,8 @@ def load_report(conn: sqlite3.Connection, report_row: sqlite3.Row) -> dict[str, 
         "summary": summary,
     }
 
+    return report
+
 
 
 
@@ -602,7 +801,7 @@ def load_business_plan(
     user_id: int,
     target_date: str,
 ) -> dict[str, Any] | None:
-    """旧Next.js版と同じ形で、指定社員・日付の計画書を取得します。"""
+    """指定した社員と日付の業務計画書を取得します。"""
     plan_row = conn.execute(
         """
         SELECT id, target_date, plan_status, proposal_count,
@@ -613,10 +812,19 @@ def load_business_plan(
         (user_id, target_date),
     ).fetchone()
 
-    if plan_row is None or plan_row["plan_status"] != "saved":
+    if plan_row is None:
         return None
 
-    slots: dict[str, list[dict[str, Any]]] = {"1": [], "2": [], "3": []}
+    if plan_row["plan_status"] != "saved":
+        return None
+
+    # 時間帯ごとの作業を入れるための空のリストを用意します。
+    slots = {
+        "1": [],
+        "2": [],
+        "3": [],
+    }
+
     item_rows = conn.execute(
         """
         SELECT id, time_slot, category, task_name, estimated_minutes, deadline, remarks
@@ -629,20 +837,22 @@ def load_business_plan(
 
     for row in item_rows:
         band_id = int(row["time_slot"])
+
         if band_id not in PLAN_TIME_BANDS:
             continue
-        slots[str(band_id)].append(
-            {
-                "id": str(row["id"]),
-                "category": str(row["category"]),
-                "taskName": str(row["task_name"]),
-                "estimatedMinutes": int(row["estimated_minutes"] or 0),
-                "deadline": str(row["deadline"] or ""),
-                "remarks": str(row["remarks"] or ""),
-            }
-        )
 
-    return {
+        task = {
+            "id": str(row["id"]),
+            "category": str(row["category"]),
+            "taskName": str(row["task_name"]),
+            "estimatedMinutes": int(row["estimated_minutes"] or 0),
+            "deadline": str(row["deadline"] or ""),
+            "remarks": str(row["remarks"] or ""),
+        }
+
+        slots[str(band_id)].append(task)
+
+    plan = {
         "reportId": int(plan_row["id"]),
         "targetDate": str(plan_row["target_date"]),
         "proposalCount": int(plan_row["proposal_count"] or 0),
@@ -651,7 +861,13 @@ def load_business_plan(
         "slots": slots,
     }
 
+    return plan
 
+
+
+# ------------------------------------------------------------
+# 日報API
+# ------------------------------------------------------------
 
 @app.post("/users", status_code=201, tags=["社員"])
 def create_user(user: UserCreate):
@@ -767,8 +983,13 @@ def create_report(report: DailyReportCreate, response: Response):
             if mode == "updated":
                 response.status_code = 200
 
+            if mode == "updated":
+                message = "既存の日報を更新しました。"
+            else:
+                message = "日報を保存しました。"
+
             return {
-                "message": "既存の日報を更新しました。" if mode == "updated" else "日報を保存しました。",
+                "message": message,
                 "reportId": report_id,
                 "mode": mode,
                 "summary": summary,
@@ -814,6 +1035,10 @@ def list_reports(
                 return {"report": None}
             return {"report": load_report(conn, report_row)}
 
+        date_value = None
+        if target_date is not None:
+            date_value = target_date.isoformat()
+
         rows = conn.execute(
             """
             SELECT
@@ -832,16 +1057,22 @@ def list_reports(
             GROUP BY dr.id
             ORDER BY dr.target_date DESC, dr.id DESC
             """,
-            (
-                target_date.isoformat() if target_date else None,
-                target_date.isoformat() if target_date else None,
-                user_id,
-                user_id,
-            ),
+            (date_value, date_value, user_id, user_id),
         ).fetchall()
-        return {"reports": [dict(row) for row in rows]}
+        reports = []
+
+        for row in rows:
+            report = dict(row)
+            reports.append(report)
+
+        return {"reports": reports}
 
 
+
+
+# ------------------------------------------------------------
+# 業務計画書API
+# ------------------------------------------------------------
 
 @app.get("/plans", tags=["業務計画書"])
 def get_business_plan(
@@ -872,12 +1103,16 @@ def get_business_plan(
             status_code=400,
         )
 
-    is_previous = source == "previous"
-    lookup_date = (
-        (parsed_date - timedelta(days=1)).isoformat()
-        if is_previous
-        else parsed_date.isoformat()
-    )
+    is_previous = False
+    if source == "previous":
+        is_previous = True
+
+    if is_previous:
+        previous_date = parsed_date - timedelta(days=1)
+        lookup_date = previous_date.isoformat()
+    else:
+        lookup_date = parsed_date.isoformat()
+
 
     try:
         with closing(get_connection()) as conn:
@@ -1013,7 +1248,7 @@ async def save_business_plan(request: Request):
                             band_id,
                             task.category,
                             task.task_name.strip(),
-                            int(task.estimated_minutes) if task.estimated_minutes is not None else 0,
+                            int(task.estimated_minutes or 0),
                             task.deadline.strip(),
                             task.remarks.strip(),
                             index,
@@ -1073,10 +1308,15 @@ async def export_business_plan(request: Request):
         user_name = str(user["name"])
         output = build_business_plan_excel(plan, user_name)
         date_code = plan.target_date[5:7] + plan.target_date[8:10]
-        safe_user_name = "".join(
-            character for character in user_name
-            if character not in '<>:"/\\|?*'
-        )
+        # ファイル名に使えない記号を取り除きます。
+        invalid_characters = '<>:"/\\|?*'
+        safe_user_name = ""
+
+        for character in user_name:
+            if character not in invalid_characters:
+                safe_user_name = safe_user_name + character
+
+        # ファイル名に不要な空白を取り除きます。
         safe_user_name = "".join(safe_user_name.split())
         filename = f"{date_code}業務計画書{safe_user_name}.xlsx"
 
