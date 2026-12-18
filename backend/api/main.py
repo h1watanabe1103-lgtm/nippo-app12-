@@ -725,10 +725,6 @@ def build_business_plan_excel(plan: BusinessPlanInput, user_name: str) -> BytesI
                 sheet[f"H{row_number}"] = None
 
         # 予定時間の合計を設定します。
-        sheet["D28"] = minutes_to_label(total_minutes)                if task and task.estimated_minutes is not None:
-                    total_minutes += int(task.estimated_minutes)
-
-        # 予定時間の合計。ここもセルの値のみを変更します。
         sheet["D28"] = minutes_to_label(total_minutes)
 
         output = BytesIO()
