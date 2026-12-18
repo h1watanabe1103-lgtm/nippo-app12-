@@ -570,7 +570,10 @@ def _nth_japanese_weekday(year: int, month: int, js_weekday: int, occurrence: in
 
 def _japanese_equinox_day(year: int, spring: bool) -> int:
     """旧Next.js版と同じ近似式で春分・秋分の日を算出します。"""
-    base = 20.8431 if spring else 23.2488
+    if spring:
+        base = 20.8431
+    else:
+        base = 23.2488
     elapsed = year - 1980
     return math.floor(base + 0.242194 * elapsed - math.floor(elapsed / 4))
 
