@@ -1,23 +1,39 @@
+import math
 import re
 import sqlite3
 from contextlib import closing
-from datetime import date
+from datetime import date, timedelta
+from io import BytesIO
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
-from fastapi import FastAPI, HTTPException, Query, Response
+from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from openpyxl import load_workbook
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictFloat,
+    StrictInt,
+    StrictStr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 DB_PATH = Path(__file__).resolve().parents[2] / "nippo.db"
+TEMPLATE_PATH = Path(__file__).resolve().parents[1] / "templates" / "print-template.xlsx"
 MIN_WORK_MINUTES = 8 * 60
 MAX_WORK_MINUTES = 20 * 60
 TIME_STEP_MINUTES = 15
 
 app = FastAPI(
-    title="日報管理API",
-    description="日報の保存・取得・一覧表示を行うAPIです。入力チェックと時間集計も行います。",
-    version="1.1.0",
+    title="日報・業務計画書API",
+    description="日報・業務計画書の保存、取得、前日分取得、Excel出力を行うAPIです。",
+    version="1.3.0",
 )
 
 # Next.js（localhost:3000）からFastAPI（localhost:8000）を呼び出せるようにします。
@@ -288,6 +304,256 @@ class DailyReportCreate(ApiModel):
         return self
 
 
+
+
+PLAN_TIME_BANDS = (1, 2, 3)
+PLAN_CATEGORIES = {
+    "開発",
+    "設計",
+    "調査",
+    "会議",
+    "レビュー",
+    "問い合わせ対応",
+    "その他",
+}
+
+
+class PlanTaskInput(ApiModel):
+    id: StrictStr
+    category: StrictStr
+    task_name: StrictStr
+    estimated_minutes: StrictInt | StrictFloat | None
+    deadline: StrictStr
+    remarks: StrictStr
+
+
+class BusinessPlanInput(ApiModel):
+    target_date: StrictStr
+    user_id: StrictInt | StrictFloat
+    proposal_count: StrictInt | StrictFloat
+    result_check_count: StrictInt | StrictFloat
+    priority_response: StrictStr
+    slots: dict[str, list[PlanTaskInput]]
+
+
+def is_integer_number(value: int | float) -> bool:
+    """JavaScriptのNumber.isIntegerと同様に整数値か確認します。"""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return True
+    return isinstance(value, float) and math.isfinite(value) and value.is_integer()
+
+
+def validate_business_plan(value: BusinessPlanInput) -> list[str]:
+    """旧Next.js版と同じ入力条件で業務計画書を検証します。"""
+    errors: list[str] = []
+
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value.target_date):
+        errors.append("提出日を正しく入力してください。")
+    else:
+        try:
+            if date.fromisoformat(value.target_date).isoformat() != value.target_date:
+                errors.append("提出日が正しい日付ではありません。")
+        except ValueError:
+            errors.append("提出日が正しい日付ではありません。")
+
+    if not is_integer_number(value.user_id) or value.user_id <= 0:
+        errors.append("氏名を選択してください。")
+    if not is_integer_number(value.proposal_count) or value.proposal_count < 0:
+        errors.append("提案数は0以上の整数で入力してください。")
+    if not is_integer_number(value.result_check_count) or value.result_check_count < 0:
+        errors.append("結果確認数は0以上の整数で入力してください。")
+    if len(value.priority_response) > 1000:
+        errors.append("優先対応は1000文字以内で入力してください。")
+
+    band_labels = {1: "午前", 2: "午後（前半）", 3: "午後（後半）"}
+    for band_id in PLAN_TIME_BANDS:
+        band_key = str(band_id)
+        rows = value.slots.get(band_key)
+        label = band_labels[band_id]
+        if rows is None:
+            errors.append(f"{label}の入力内容が正しくありません。")
+            continue
+        if len(rows) > 6:
+            errors.append(f"{label}は6行まで入力できます。")
+
+        for index, row in enumerate(rows, start=1):
+            has_any_value = bool(
+                row.category
+                or row.task_name.strip()
+                or row.deadline.strip()
+                or row.remarks.strip()
+                or row.estimated_minutes is not None
+            )
+            if not has_any_value:
+                continue
+
+            prefix = f"{label} {index}行目："
+            if row.category not in PLAN_CATEGORIES:
+                errors.append(prefix + "作業分類を選択してください。")
+            if not row.task_name.strip():
+                errors.append(prefix + "作業名を入力してください。")
+            if len(row.task_name) > 200:
+                errors.append(prefix + "作業名は200文字以内で入力してください。")
+            if row.estimated_minutes is None or not is_integer_number(row.estimated_minutes) or row.estimated_minutes < 0:
+                errors.append(prefix + "所要時間は0以上の分数で入力してください。")
+            if len(row.deadline) > 100:
+                errors.append(prefix + "納期は100文字以内で入力してください。")
+            if len(row.remarks) > 1000:
+                errors.append(prefix + "備考は1000文字以内で入力してください。")
+
+    return errors
+
+
+
+
+def _nth_japanese_weekday(year: int, month: int, js_weekday: int, occurrence: int) -> date:
+    """月内の第N曜日を返します。js_weekdayは日曜=0、月曜=1です。"""
+    first_day = date(year, month, 1)
+    python_weekday = (js_weekday + 6) % 7
+    offset = (python_weekday - first_day.weekday()) % 7
+    day = 1 + offset + (occurrence - 1) * 7
+    return date(year, month, day)
+
+
+def _japanese_equinox_day(year: int, spring: bool) -> int:
+    """旧Next.js版と同じ近似式で春分・秋分の日を算出します。"""
+    base = 20.8431 if spring else 23.2488
+    elapsed = year - 1980
+    return math.floor(base + 0.242194 * elapsed - math.floor(elapsed / 4))
+
+
+def _japanese_holidays(year: int) -> set[date]:
+    """旧Next.js版の祝日・国民の休日・振替休日の計算を移植しています。"""
+    fixed_holidays = {
+        date(year, 1, 1),
+        _nth_japanese_weekday(year, 1, 1, 2),
+        date(year, 2, 11),
+        date(year, 2, 23),
+        date(year, 3, _japanese_equinox_day(year, True)),
+        date(year, 4, 29),
+        date(year, 5, 3),
+        date(year, 5, 4),
+        date(year, 5, 5),
+        _nth_japanese_weekday(year, 7, 1, 3),
+        date(year, 8, 11),
+        _nth_japanese_weekday(year, 9, 1, 3),
+        date(year, 9, _japanese_equinox_day(year, False)),
+        _nth_japanese_weekday(year, 10, 1, 2),
+        date(year, 11, 3),
+        date(year, 11, 23),
+    }
+
+    citizen_holidays: set[date] = set()
+    current = date(year, 1, 1)
+    while current.year == year:
+        previous = current - timedelta(days=1)
+        following = current + timedelta(days=1)
+        if (
+            current not in fixed_holidays
+            and previous in fixed_holidays
+            and following in fixed_holidays
+        ):
+            citizen_holidays.add(current)
+        current += timedelta(days=1)
+
+    substitute_holidays: set[date] = set()
+    for holiday in fixed_holidays:
+        if holiday.weekday() != 6:
+            continue
+        candidate = holiday + timedelta(days=1)
+        while (
+            candidate in fixed_holidays
+            or candidate in citizen_holidays
+            or candidate in substitute_holidays
+        ):
+            candidate += timedelta(days=1)
+        if candidate.year == year:
+            substitute_holidays.add(candidate)
+
+    return fixed_holidays | citizen_holidays | substitute_holidays
+
+
+def get_next_japanese_business_day(target: date) -> date:
+    """指定日の翌日から、土日・日本の祝日を除いた最初の日を返します。"""
+    candidate = target + timedelta(days=1)
+    while candidate.weekday() >= 5 or candidate in _japanese_holidays(candidate.year):
+        candidate += timedelta(days=1)
+    return candidate
+
+
+def minutes_to_label(minutes: int) -> str:
+    """分数を旧Excel出力と同じ「○時間○分」の形式にします。"""
+    hours, rest = divmod(max(0, int(minutes)), 60)
+    if hours == 0:
+        return f"{rest}分"
+    if rest == 0:
+        return f"{hours}時間"
+    return f"{hours}時間{rest}分"
+
+
+def build_business_plan_excel(plan: BusinessPlanInput, user_name: str) -> BytesIO:
+    """既存Excel雛形を開き、業務計画書シートの値だけを差し替えます。"""
+    if not TEMPLATE_PATH.is_file():
+        raise FileNotFoundError(f"Excel雛形が見つかりません: {TEMPLATE_PATH}")
+
+    workbook = load_workbook(TEMPLATE_PATH)
+    try:
+        if "業務計画書" in workbook.sheetnames:
+            sheet = workbook["業務計画書"]
+        elif len(workbook.worksheets) >= 2:
+            # 旧テンプレートは1枚目が日報、2枚目が業務計画書です。
+            sheet = workbook.worksheets[1]
+        else:
+            raise ValueError("テンプレートに業務計画書シートがありません。")
+
+        target_date = date.fromisoformat(plan.target_date)
+        planned_date = get_next_japanese_business_day(target_date)
+
+        # 見出し・日付など、旧Next.js版と同じ固定セルへ値を設定します。
+        sheet["G3"] = f"：　{target_date.year}年　{target_date.month}月　{target_date.day}日"
+        sheet["G4"] = user_name
+        sheet["B5"] = f"{planned_date.month}月  {planned_date.day}日に行なう業務です"
+
+        total_minutes = 0
+        section_rows = {1: 7, 2: 14, 3: 21}
+        for band_id in (1, 2, 3):
+            tasks = plan.slots[str(band_id)]
+            for index in range(6):
+                row_number = section_rows[band_id] + index
+                task = tasks[index] if index < len(tasks) else None
+
+                # 業務計画書の値を持つセルだけを更新します。
+                sheet[f"B{row_number}"] = task.category if task else None
+                sheet[f"C{row_number}"] = task.task_name.strip() if task else None
+                sheet[f"D{row_number}"] = (
+                    minutes_to_label(int(task.estimated_minutes))
+                    if task and task.estimated_minutes is not None
+                    else None
+                )
+                sheet[f"F{row_number}"] = task.deadline.strip() if task else None
+                sheet[f"G{row_number}"] = task.remarks.strip() if task else None
+
+                # 予工数（E列）と完了有無（H列）は、テンプレート上の書式を残して空欄にします。
+                sheet[f"E{row_number}"] = None
+                sheet[f"H{row_number}"] = None
+
+                if task and task.estimated_minutes is not None:
+                    total_minutes += int(task.estimated_minutes)
+
+        # 予定時間の合計。ここもセルの値のみを変更します。
+        sheet["D28"] = minutes_to_label(total_minutes)
+
+        output = BytesIO()
+        workbook.save(output)
+        output.seek(0)
+        return output
+    finally:
+        workbook.close()
+
+
+
 def item_to_api(row: sqlite3.Row) -> dict[str, Any]:
     """DBの作業行をNext.js画面でも利用しやすいcamelCaseに変換します。"""
     return {
@@ -327,6 +593,64 @@ def load_report(conn: sqlite3.Connection, report_row: sqlite3.Row) -> dict[str, 
         "items": items,
         "summary": summary,
     }
+
+
+
+
+def load_business_plan(
+    conn: sqlite3.Connection,
+    user_id: int,
+    target_date: str,
+) -> dict[str, Any] | None:
+    """旧Next.js版と同じ形で、指定社員・日付の計画書を取得します。"""
+    plan_row = conn.execute(
+        """
+        SELECT id, target_date, plan_status, proposal_count,
+               result_check_count, priority_response
+        FROM daily_reports
+        WHERE user_id = ? AND target_date = ?
+        """,
+        (user_id, target_date),
+    ).fetchone()
+
+    if plan_row is None or plan_row["plan_status"] != "saved":
+        return None
+
+    slots: dict[str, list[dict[str, Any]]] = {"1": [], "2": [], "3": []}
+    item_rows = conn.execute(
+        """
+        SELECT id, time_slot, category, task_name, estimated_minutes, deadline, remarks
+        FROM plan_items
+        WHERE daily_report_id = ?
+        ORDER BY time_slot, sort_order, id
+        """,
+        (int(plan_row["id"]),),
+    ).fetchall()
+
+    for row in item_rows:
+        band_id = int(row["time_slot"])
+        if band_id not in PLAN_TIME_BANDS:
+            continue
+        slots[str(band_id)].append(
+            {
+                "id": str(row["id"]),
+                "category": str(row["category"]),
+                "taskName": str(row["task_name"]),
+                "estimatedMinutes": int(row["estimated_minutes"] or 0),
+                "deadline": str(row["deadline"] or ""),
+                "remarks": str(row["remarks"] or ""),
+            }
+        )
+
+    return {
+        "reportId": int(plan_row["id"]),
+        "targetDate": str(plan_row["target_date"]),
+        "proposalCount": int(plan_row["proposal_count"] or 0),
+        "resultCheckCount": int(plan_row["result_check_count"] or 0),
+        "priorityResponse": str(plan_row["priority_response"] or ""),
+        "slots": slots,
+    }
+
 
 
 @app.post("/users", status_code=201, tags=["社員"])
@@ -516,3 +840,261 @@ def list_reports(
             ),
         ).fetchall()
         return {"reports": [dict(row) for row in rows]}
+
+
+
+@app.get("/plans", tags=["業務計画書"])
+def get_business_plan(
+    target_date: str | None = Query(default=None, alias="date"),
+    user_id: str | None = Query(default=None, alias="userId"),
+    source: str = Query(default="current"),
+):
+    """業務計画書を取得します。source=previousでカレンダー上の前日分を返します。"""
+    if (
+        target_date is None
+        or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", target_date)
+        or user_id is None
+        or not re.fullmatch(r"\d+", user_id)
+    ):
+        return JSONResponse(
+            {"error": "提出日と氏名を指定してください。"},
+            status_code=400,
+        )
+
+    try:
+        parsed_date = date.fromisoformat(target_date)
+        numeric_user_id = int(user_id)
+        if parsed_date.isoformat() != target_date or numeric_user_id <= 0:
+            raise ValueError("invalid date or user")
+    except ValueError:
+        return JSONResponse(
+            {"error": "提出日と氏名を指定してください。"},
+            status_code=400,
+        )
+
+    is_previous = source == "previous"
+    lookup_date = (
+        (parsed_date - timedelta(days=1)).isoformat()
+        if is_previous
+        else parsed_date.isoformat()
+    )
+
+    try:
+        with closing(get_connection()) as conn:
+            plan = load_business_plan(conn, numeric_user_id, lookup_date)
+        return {
+            "plan": plan,
+            "sourceDate": lookup_date,
+            "targetDate": target_date,
+            "isPrevious": is_previous,
+        }
+    except sqlite3.Error:
+        return JSONResponse(
+            {"error": "業務計画を取得できませんでした。"},
+            status_code=500,
+        )
+
+
+@app.post("/plans", status_code=201, tags=["業務計画書"])
+async def save_business_plan(request: Request):
+    """業務計画書を保存します。日報本体がある場合は内容を残して計画だけ更新します。"""
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse(
+            {"error": "送信データを読み取れませんでした。"},
+            status_code=400,
+        )
+
+    try:
+        plan = BusinessPlanInput.model_validate(body)
+    except ValidationError:
+        return JSONResponse(
+            {"error": "入力データの形式が正しくありません。"},
+            status_code=400,
+        )
+
+    errors = validate_business_plan(plan)
+    if errors:
+        return JSONResponse({"errors": errors}, status_code=400)
+
+    target_date = date.fromisoformat(plan.target_date).isoformat()
+
+    with closing(get_connection()) as conn:
+        user = conn.execute(
+            "SELECT id FROM users WHERE id = ?",
+            (int(plan.user_id),),
+        ).fetchone()
+        if user is None:
+            return JSONResponse(
+                {"error": "選択された社員が見つかりません。"},
+                status_code=400,
+            )
+
+        try:
+            conn.execute("BEGIN TRANSACTION")
+            existing = conn.execute(
+                """
+                SELECT id FROM daily_reports
+                WHERE user_id = ? AND target_date = ?
+                """,
+                (int(plan.user_id), target_date),
+            ).fetchone()
+
+            if existing:
+                report_id = int(existing["id"])
+                # 日報本文は残し、KPIと業務計画書だけを更新します。
+                conn.execute(
+                    """
+                    UPDATE daily_reports
+                    SET proposal_count = ?, result_check_count = ?,
+                        priority_response = ?, plan_status = 'saved',
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ?
+                    """,
+                    (
+                        int(plan.proposal_count),
+                        int(plan.result_check_count),
+                        plan.priority_response,
+                        report_id,
+                    ),
+                )
+            else:
+                cursor = conn.execute(
+                    """
+                    INSERT INTO daily_reports (
+                        user_id, target_date, reflection, late_early_out_minutes,
+                        report_status, plan_status, proposal_count,
+                        result_check_count, priority_response
+                    )
+                    VALUES (?, ?, '', 0, 'draft', 'saved', ?, ?, ?)
+                    """,
+                    (
+                        int(plan.user_id),
+                        target_date,
+                        int(plan.proposal_count),
+                        int(plan.result_check_count),
+                        plan.priority_response,
+                    ),
+                )
+                report_id = int(cursor.lastrowid)
+
+            if report_id <= 0:
+                raise RuntimeError("日報IDを取得できませんでした。")
+
+            conn.execute(
+                "DELETE FROM plan_items WHERE daily_report_id = ?",
+                (report_id,),
+            )
+
+            for band_id in PLAN_TIME_BANDS:
+                tasks = plan.slots[str(band_id)]
+                for index, task in enumerate(tasks, start=1):
+                    # 完全な空行は保存しません。
+                    if (
+                        not task.category
+                        and not task.task_name.strip()
+                        and task.estimated_minutes is None
+                        and not task.deadline.strip()
+                        and not task.remarks.strip()
+                    ):
+                        continue
+
+                    conn.execute(
+                        """
+                        INSERT INTO plan_items (
+                            daily_report_id, time_slot, category, task_name,
+                            estimated_minutes, deadline, remarks, sort_order
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            report_id,
+                            band_id,
+                            task.category,
+                            task.task_name.strip(),
+                            int(task.estimated_minutes) if task.estimated_minutes is not None else 0,
+                            task.deadline.strip(),
+                            task.remarks.strip(),
+                            index,
+                        ),
+                    )
+
+            conn.commit()
+            return JSONResponse(
+                {"message": "業務計画を保存しました。", "reportId": report_id},
+                status_code=201,
+            )
+        except Exception:
+            conn.rollback()
+            return JSONResponse(
+                {"error": "業務計画の保存に失敗しました。"},
+                status_code=500,
+            )
+
+
+
+@app.post("/plans/export", tags=["業務計画書"])
+async def export_business_plan(request: Request):
+    """雛形へ業務計画書の値を反映し、Excelファイルを返します。"""
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse(
+            {"error": "送信データを読み取れませんでした。"},
+            status_code=400,
+        )
+
+    try:
+        plan = BusinessPlanInput.model_validate(body)
+    except ValidationError:
+        return JSONResponse(
+            {"error": "業務計画データの形式が正しくありません。"},
+            status_code=400,
+        )
+
+    errors = validate_business_plan(plan)
+    if errors:
+        return JSONResponse({"errors": errors}, status_code=400)
+
+    try:
+        with closing(get_connection()) as conn:
+            user = conn.execute(
+                "SELECT name FROM users WHERE id = ?",
+                (int(plan.user_id),),
+            ).fetchone()
+
+        if user is None:
+            return JSONResponse(
+                {"error": "選択された社員が見つかりません。"},
+                status_code=404,
+            )
+
+        user_name = str(user["name"])
+        output = build_business_plan_excel(plan, user_name)
+        date_code = plan.target_date[5:7] + plan.target_date[8:10]
+        safe_user_name = "".join(
+            character for character in user_name
+            if character not in '<>:"/\\|?*'
+        )
+        safe_user_name = "".join(safe_user_name.split())
+        filename = f"{date_code}業務計画書{safe_user_name}.xlsx"
+
+        return StreamingResponse(
+            output,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={
+                "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
+                "Cache-Control": "no-store",
+            },
+        )
+    except FileNotFoundError:
+        return JSONResponse(
+            {"error": "Excel雛形が見つかりません。backend/templates/print-template.xlsxを確認してください。"},
+            status_code=500,
+        )
+    except Exception:
+        return JSONResponse(
+            {"error": "業務計画書Excelの作成に失敗しました。"},
+            status_code=500,
+        )

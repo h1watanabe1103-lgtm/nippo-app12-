@@ -1,13 +1,12 @@
 # FastAPIバックエンド
 
-Next.jsとは別に、PythonのFastAPIで日報APIを動かすためのフォルダです。
+Next.js画面とは分けて、PythonのFastAPIで日報APIと業務計画書APIを動かすフォルダです。SQLiteはプロジェクト直下の `nippo.db` を共用します。
 
 ## フォルダ構成
 
 ```text
 nippo-app12-
 ├── backend
-│   ├── .venv
 │   ├── api
 │   │   ├── __init__.py
 │   │   └── main.py
@@ -29,16 +28,6 @@ py -m venv .venv
 py -m pip install -r requirements.txt
 ```
 
-## DBを空にする場合
-
-FastAPIとNext.jsを停止してから、backendフォルダで次を実行します。
-
-```powershell
-.\reset-db.ps1
-```
-
-確認で `YES` と入力すると、プロジェクト直下の `nippo.db` とSQLiteの一時ファイルが削除されます。保存データは元に戻せないため、必要な場合は先にバックアップしてください。
-
 ## FastAPIを起動する
 
 backendフォルダにいる状態で実行します。
@@ -49,38 +38,127 @@ py -m uvicorn api.main:app --reload --port 8000
 
 Swagger UI： http://127.0.0.1:8000/docs
 
-## APIの入力チェック
+## 業務計画書API
 
-Pydanticモデルで次の内容を確認します。
+旧Next.js版と同じリクエスト・レスポンス形式で、業務計画書を保存・取得します。業務計画書は `daily_reports` と `plan_items` に保存します。
 
-- 社員ID、日付、作業行、開始時刻、終了時刻、作業分類は必須です。
-- 作業行は1件以上、最大64件です。
-- 時刻は8:00～20:00の範囲です。
-- 時刻は15分単位です。
-- 開始時刻は終了時刻より前である必要があります。
-- 作業時間同士の重なりは登録できません。
-- 早出・残業・遅刻早退等の時間も0以上の15分単位です。
+| Method | Path | 内容 |
+|---|---|---|
+| POST | `/plans` | 業務計画書を保存・更新 |
+| GET | `/plans?date=YYYY-MM-DD&userId=1` | 指定した提出日・社員の計画書を取得 |
+| POST | `/plans/export` | 雛形Excelへ値を反映してダウンロード |
+| GET | `/plans?date=YYYY-MM-DD&userId=1&source=previous` | 提出日のカレンダー上の前日分を取得 |
 
-入力エラーの場合、FastAPIはHTTP 422を返します。
+GETのレスポンスは旧APIと同じく、`plan`、`sourceDate`、`targetDate`、`isPrevious` を返します。該当する計画書がない場合は `plan: null` です。日付または社員IDが指定されていない場合はHTTP 400を返します。
 
-## Pythonでの時間計算
+### 保存APIのリクエスト例
 
-`calculate_summary` 関数で次を計算します。
+```json
+{
+  "targetDate": "2026-12-17",
+  "userId": 1,
+  "proposalCount": 2,
+  "resultCheckCount": 1,
+  "priorityResponse": "問い合わせ対応を優先する",
+  "slots": {
+    "1": [
+      {
+        "id": "row-morning-1",
+        "category": "開発",
+        "taskName": "APIの実装",
+        "estimatedMinutes": 90,
+        "deadline": "午前中",
+        "remarks": "仕様を確認する"
+      }
+    ],
+    "2": [
+      {
+        "id": "row-afternoon-1",
+        "category": "テスト",
+        "taskName": "動作確認",
+        "estimatedMinutes": 60,
+        "deadline": "15:00",
+        "remarks": ""
+      }
+    ],
+    "3": [
+      {
+        "id": "row-late-1",
+        "category": "",
+        "taskName": "",
+        "estimatedMinutes": null,
+        "deadline": "",
+        "remarks": ""
+      }
+    ]
+  }
+}
+```
 
-- 作業時間計
-- 早出・残業時間計
-- 作業正味時間
-- アイドル時間
+`slots` は時間帯ごとの配列です。キーは `1:午前`、`2:午後（前半）`、`3:午後（後半）` で、各時間帯に最大6行まで登録できます。予定行には `id`、`category`、`taskName`、`estimatedMinutes`、`deadline`、`remarks` を指定します。すべて空の行はDBに保存しません。
 
-## Swaggerでの確認順序
+作業分類は `開発`、`設計`、`調査`、`会議`、`レビュー`、`問い合わせ対応`、`その他` から選択します。作業名は200文字以内、優先対応は1,000文字以内、納期は100文字以内、備考は1,000文字以内です。入力エラーはHTTP 400と `errors` 配列で返します。
 
-1. `POST /users` でテスト用社員を登録します。
-2. 返された社員IDを使って `POST /reports` から日報を保存します。
-3. `GET /reports/{report_id}` で保存した日報を取得します。
-4. `GET /reports` で日報一覧を確認します。
-5. `targetDate` と `userId` を指定すると、該当する日報を取得できます。
+保存APIはHTTP 201と `message`、`reportId` を返します。同じ社員・提出日のレコードが既にある場合は、日報の所感や作業行を残したまま、KPIと業務計画書の予定だけを更新します。
 
-Next.js側のcamelCase（例：`userId`、`targetDate`、`startTime`）と、Python側のsnake_caseのどちらでもリクエストを受け取ります。
+### 前日分の複製
+
+前日分の複製は専用のPOSTではなく、次のGETで行います。
+
+```text
+GET /plans?date=2026-12-17&userId=1&source=previous
+```
+
+この例では、同じ社員の2026-12-16の計画書を取得します。これは画面入力欄に読み込むための取得処理であり、2026-12-17のデータをDBへ保存する処理ではありません。内容を確認してから `POST /plans` を実行して保存します。土日を飛ばさず、カレンダー上の前日を取得します。
+
+
+
+### Excel出力API
+
+`POST /plans/export` に、業務計画書画面と同じJSON形式（`targetDate`、`userId`、`proposalCount`、`resultCheckCount`、`priorityResponse`、`slots`）を送信すると、Excelファイルを返します。
+
+テンプレートは `backend/templates/print-template.xlsx` を読み込み、2枚目の「業務計画書」シートへ値だけを設定します。テンプレートのセル書式、罫線、結合、列幅などは変更しません。
+
+| セル | 出力する値 |
+|---|---|
+| G3 | 提出日（YYYY年 M月 D日） |
+| G4 | 社員名 |
+| B5 | 提出日の翌営業日（業務予定日） |
+| B7:B12、B14:B19、B21:B26 | 作業分類 |
+| C7:C12、C14:C19、C21:C26 | 作業名 |
+| D7:D12、D14:D19、D21:D26 | 所要時間（○時間○分） |
+| F7:F12、F14:F19、F21:F26 | 納期 |
+| G7:G12、G14:G19、G21:G26 | 備考 |
+| D28 | 所要時間の合計 |
+
+**予工数（E列）と完了有無（H列）は空欄**にします。テンプレート上の書式を残すため、セルの値だけを空にします。KPIは保存データとして受け取りますが、従来の業務計画書シートの出力項目には含まれていないため、このシートには書き込みません。
+
+ファイル名は `MMDD業務計画書社員名.xlsx` です。APIはExcelファイルを直接返すため、Swagger UIでは `POST /plans/export` を開き、`Try it out` からJSONを送信して確認できます。
+
+## 日報API
+
+| Method | Path | 内容 |
+|---|---|---|
+| POST | `/users` | テスト用社員を登録 |
+| POST | `/reports` | 日報を保存・更新 |
+| GET | `/reports/{report_id}` | 日報をIDで取得 |
+| GET | `/reports` | 日報一覧・社員や日付による絞り込み |
+
+Next.js側のcamelCase（例：`userId`、`targetDate`、`startTime`）と、Python側のsnake_caseのどちらでもリクエストを受け付けます。
+
+## 入力チェック
+
+業務計画書APIでは次を確認します。
+
+- 社員IDは1以上、対象日付は日付形式であること。
+- 提案件数・結果確認件数は0以上の整数であること。
+- 優先対応内容は1,000文字以内であること。
+- 予定行は時間帯ごとに0～6件であること。
+- 時間帯は1（午前）、2（午後前半）、3（午後後半）であること。
+- 空行以外は作業分類と作業名が必須で、作業分類は旧画面の7分類から選択すること。
+- 作業名は200文字以内、所要時間は0以上の整数、納期は100文字以内、備考は1,000文字以内であること。
+
+日報APIでは、作業行の件数、時刻、15分単位、作業時間の重複などを確認します。入力エラーの場合、FastAPIはHTTP 422を返します。
 
 ## テスト
 
@@ -90,15 +168,23 @@ backendフォルダで次を実行します。
 py -m unittest discover -s tests -v
 ```
 
-入力チェック、時間計算、DB保存、取得、一覧API、HTTP 422の返却を確認します。
+業務計画書APIの保存・更新・取得・前日分取得・入力エラーは `tests/test_plan_api.py` で確認します。Excel出力と固定セル、予工数・完了有無の空欄、書式保持は `tests/test_plan_export.py` で確認します。
 
 ## DBについて
 
 - DBファイルはプロジェクト直下の `nippo.db` です。
 - Python標準の `sqlite3` を使用します。
-- 初回起動時に11月版に合わせた6つのテーブルを作成します。
+- 初回起動時に必要な6つのテーブルを作成します。
 - SQLの値は文字列連結せず、`?` プレースホルダで渡します。
-- Next.jsからブラウザ経由で呼び出せるよう、localhost:3000からのCORSを許可しています。
+- localhost:3000からAPIを呼び出せるようにCORSを許可しています。
+
+DBを空にする場合は、FastAPIとNext.jsを停止してから次を実行します。
+
+```powershell
+.\reset-db.ps1
+```
+
+確認で `YES` と入力すると、プロジェクト直下の `nippo.db` とSQLiteの一時ファイルが削除されます。保存データは元に戻せないため、必要な場合は先にバックアップしてください。
 
 ## Next.jsとの違い
 
