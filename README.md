@@ -1,7 +1,13 @@
 # 社内日報・業務計画システム
 
-社内の日報と業務計画書を入力・保存し、Excel形式で出力するためのWebアプリです。  
-Next.js、TypeScript、better-sqlite3（SQLite）、ExcelJSを使用しています。
+社内の日報と業務計画書を入力・保存し、Excel形式で出力するWebアプリです。  
+画面と画面用APIはNext.js、TypeScript、SQL.js、ExcelJSで構成しています。`backend` フォルダには、別途起動できるPython FastAPI版のAPIを配置しています。
+
+## アプリの構成
+
+- **Next.js画面**：`app` フォルダに画面と `/api/*` のAPIルートがあります。通常の画面操作ではこちらのAPIを使用します。
+- **Python FastAPI**：`backend` フォルダにあります。Swagger UIからAPI単体の動作確認ができます。現時点ではNext.js画面の `/api/*` とFastAPIのAPIはまだ接続していません。
+- **データベース**：どちらもプロジェクト直下の `nippo.db` を使用します。両方のAPIから同時に同じデータを書き換える運用は避けてください。
 
 ## FastAPIバックエンド（SwaggerでのAPI確認）
 
@@ -69,7 +75,7 @@ Swagger UI： http://127.0.0.1:8000/docs
 | Webブラウザ | アプリを表示するために使用 | Google Chrome、Microsoft Edgeなど |
 
 **SQLiteやMySQLを別途インストールする必要はありません。**  
-Next.js側では `better-sqlite3` を使用します。FastAPI側はPython標準の `sqlite3` を使用します。
+Next.js側では `sql.js` を使用します。FastAPI側はPython標準の `sqlite3` を使用します。
 
 また、アプリの起動だけであれば、Visual Studio CodeやMicrosoft Excelも必須ではありません。Excelファイルを開いて内容を確認する場合は、Excelなどの対応ソフトを使用してください。
 
@@ -119,10 +125,10 @@ PowerShellで次のコマンドを1行ずつ実行します。
 ```powershell
 cd $HOME
 git clone https://github.com/h1watanabe1103-lgtm/nippo-app12-.git
-cd nippo-app
+cd nippo-app12-
 ```
 
-これで、ユーザーフォルダの中に `nippo-app` というフォルダが作成され、そのフォルダに移動します。
+これで、ユーザーフォルダの中に `nippo-app12-` というフォルダが作成され、そのフォルダに移動します。
 
 **GitをインストールせずにZIPで取得する場合：**
 
@@ -196,7 +202,7 @@ Ctrl + C
 2. アプリのフォルダに移動します。
 
 ```powershell
-cd "$HOME\nippo-app"
+cd "$HOME\nippo-app12-"
 ```
 
 3. アプリを起動します。
@@ -342,7 +348,7 @@ URL：`/plans`
 - Next.js
 - React
 - TypeScript
-- better-sqlite3（Next.js側のSQLite接続）
+- sql.js（Next.js側のSQLite接続）
 - Python標準 sqlite3（FastAPI側のSQLite接続）
 - ExcelJS
 - Tailwind CSS
