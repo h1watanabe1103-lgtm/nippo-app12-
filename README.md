@@ -378,9 +378,9 @@ URL：`/plans`
 
 月次集計はFastAPI側で実行します。画面のボタンを使うときは、Next.jsに加えてFastAPIも起動してください。
 
-\`\`\`powershell
+```powershell
 cd backend
 py -m uvicorn api.main:app --reload --port 8000
-\`\`\`
+```
 
-集計対象は指定月の日報作業行です。作業時間は開始時刻から終了時刻までの分数で計算し、早出・残業などの別項目は含めません。pandasの集計結果とSQLの \`SUM\`・\`GROUP BY\` の結果を照合してからExcelを作成します。
+集計対象は指定月の日報作業行です。作業時間は開始時刻から終了時刻までの分数で計算し、早出・残業などの別項目は含めません。pandasの集計結果とSQLの `SUM`・`GROUP BY` の結果を照合してからExcelを作成します。
