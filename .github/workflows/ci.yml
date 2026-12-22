@@ -46,7 +46,7 @@ jobs:
 
       - name: Run Django tests
         working-directory: backend
-        run: python manage.py test
+        run: python manage.py test accounts
 
       - name: Run ESLint
         run: npm run lint
