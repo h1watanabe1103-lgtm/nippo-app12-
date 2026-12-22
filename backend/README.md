@@ -236,35 +236,35 @@ Next.js画面はリポジトリに含まれています。現在の画面はNext
 
 | Method | Path | 内容 |
 |---|---|---|
-| GET | \`/reports/monthly-summary/export?month=2026-11\` | 指定月の月次集計Excelを出力 |
+| GET | `/reports/monthly-summary/export?month=2026-11` | 指定月の月次集計Excelを出力 |
 
 集計の仕様は次のとおりです。
 
-- 対象は指定月の \`daily_reports\` に紐づく \`report_items\` の作業行です。
+- 対象は指定月の `daily_reports` に紐づく `report_items` の作業行です。
 - 作業時間は「終了時刻 - 開始時刻」の分数で計算します。
 - 社員別・作業分類別に合計します。
 - 早出・残業・遅刻早退の別項目や、業務計画書の予定時間は含めません。
 - Excelには「社員・分類別」と「社員別」の2シートを作成します。
 
-集計時はSQLで月内の作業明細を取得し、pandasの \`groupby\` で合計します。同じ条件のSQL（\`SUM\`・\`GROUP BY\`）も実行し、両方の集計結果が一致することを確認してからExcelを作成します。一致しない場合は出力を中止します。
+集計時はSQLで月内の作業明細を取得し、pandasの `groupby` で合計します。同じ条件のSQL（`SUM`・`GROUP BY`）も実行し、両方の集計結果が一致することを確認してからExcelを作成します。一致しない場合は出力を中止します。
 
 ### 画面から出力する方法
 
 1. FastAPIを起動します（backendフォルダで実行）。
 
-\`\`\`powershell
+```powershell
 py -m uvicorn api.main:app --reload --port 8000
-\`\`\`
+```
 
 2. Next.jsを起動して、日報一覧画面を開きます。
 3. 「月次集計」で対象月を選び、「月次集計を出力」を押します。
 
-FastAPIの接続先を変更する場合は、Next.jsの環境変数 \`NEXT_PUBLIC_FASTAPI_URL\` にURLを設定します。未設定の場合は \`http://127.0.0.1:8000\` を使用します。
+FastAPIの接続先を変更する場合は、Next.jsの環境変数 `NEXT_PUBLIC_FASTAPI_URL` にURLを設定します。未設定の場合は `http://127.0.0.1:8000` を使用します。
 
 ### テスト
 
 backendフォルダで実行します。
 
-\`\`\`powershell
+```powershell
 py -m pytest tests/test_monthly_summary.py -v
-\`\`\`
+```
