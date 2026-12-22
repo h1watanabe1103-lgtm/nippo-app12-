@@ -1,3 +1,24 @@
+# Pythonバックエンド
+
+## Djangoの起動確認（基本導入）
+
+Djangoは単独で起動確認できるようにした基本導入の状態です。ログイン機能や日報APIとの連携はまだ実装していません。
+
+backendフォルダで次を実行します。
+
+```powershell
+py -m pip install -r requirements.txt
+py manage.py check
+py manage.py migrate
+py manage.py runserver 8001
+```
+
+ブラウザで http://127.0.0.1:8001/ を開き、「Django is running!」と表示されれば起動確認完了です。
+
+Djangoは `backend/django.sqlite3` を使用し、既存の `nippo.db` とは分離しています。
+
+---
+
 # FastAPIバックエンド
 
 Next.js画面とは分けて、PythonのFastAPIで日報APIと業務計画書APIを動かすフォルダです。SQLiteはプロジェクト直下の `nippo.db` を共用します。
@@ -207,4 +228,4 @@ DBを空にする場合は、FastAPIとNext.jsを停止してから次を実行�
 - FastAPI：backendフォルダから起動し、`http://127.0.0.1:8000` を使います。
 - Swagger：FastAPIが自動生成する `http://127.0.0.1:8000/docs` です。
 
-現在のリポジトリにはNext.js画面のソースファイルが含まれていません。そのため、画面のAPI呼び出し先をFastAPIへ変更する作業は、画面ソースを追加した後に行う必要があります。
+Next.js画面はリポジトリに含まれています。現在の画面はNext.jsの `/api/*` ルートを利用しており、DjangoやFastAPIとはまだ接続していません。

@@ -7,7 +7,23 @@
 
 - **Next.js画面**：`app` フォルダに画面と `/api/*` のAPIルートがあります。通常の画面操作ではこちらのAPIを使用します。
 - **Python FastAPI**：`backend` フォルダにあります。Swagger UIからAPI単体の動作確認ができます。現時点ではNext.js画面の `/api/*` とFastAPIのAPIはまだ接続していません。
-- **データベース**：どちらもプロジェクト直下の `nippo.db` を使用します。両方のAPIから同時に同じデータを書き換える運用は避けてください。
+- **Django**：基本導入のみです。単独で起動確認できますが、Next.jsやFastAPIとはまだ接続していません。
+- **データベース**：Next.jsとFastAPIはプロジェクト直下の `nippo.db` を使用します。Djangoは `backend/django.sqlite3` を使用します。
+
+## Djangoの起動確認（基本導入）
+
+Djangoは簡単な導入のみ行っています。backendフォルダで次を実行すると、単独で起動確認できます。
+
+```powershell
+py -m pip install -r requirements.txt
+py manage.py check
+py manage.py migrate
+py manage.py runserver 8001
+```
+
+ブラウザで http://127.0.0.1:8001/ を開き、「Django is running!」と表示されれば完了です。
+
+Djangoは `backend/django.sqlite3` を使用します。既存の日報データベースとは別です。ログイン機能や日報APIとの連携はまだ実装していません。
 
 ## FastAPIバックエンド（SwaggerでのAPI確認）
 
@@ -75,7 +91,7 @@ Swagger UI： http://127.0.0.1:8000/docs
 | Webブラウザ | アプリを表示するために使用 | Google Chrome、Microsoft Edgeなど |
 
 **SQLiteやMySQLを別途インストールする必要はありません。**  
-Next.js側では `sql.js` を使用します。FastAPI側はPython標準の `sqlite3` を使用します。
+Next.js側では `sql.js` を使用します。FastAPIとDjango側はPython標準のSQLite機能を使用します。Djangoは別のDBファイルを使用します。
 
 また、アプリの起動だけであれば、Visual Studio CodeやMicrosoft Excelも必須ではありません。Excelファイルを開いて内容を確認する場合は、Excelなどの対応ソフトを使用してください。
 

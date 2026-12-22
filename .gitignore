@@ -46,3 +46,6 @@ next-env.d.ts
 /nippo.db-wal
 /nippo.db-shm
 /nippo.db-journal
+
+# Django local database
+/backend/django.sqlite3
