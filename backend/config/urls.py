@@ -1,14 +1,14 @@
-"""URL configuration for the Django backend."""
+"""URL configuration for the Django introduction project."""
 from django.contrib import admin
-from django.http import JsonResponse
+from django.http import HttpResponse
 from django.urls import path
 
 
-def health_check(request):
-    return JsonResponse({"status": "ok", "service": "django-auth"})
+def home(request):
+    return HttpResponse("Django is running!")
 
 
 urlpatterns = [
+    path("", home, name="home"),
     path("admin/", admin.site.urls),
-    path("api/health/", health_check, name="health-check"),
 ]
