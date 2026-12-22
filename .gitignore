@@ -46,3 +46,7 @@ next-env.d.ts
 /nippo.db-wal
 /nippo.db-shm
 /nippo.db-journal
+
+# Django local authentication database
+/backend/django-auth.sqlite3
+/backend/django-auth.sqlite3-*

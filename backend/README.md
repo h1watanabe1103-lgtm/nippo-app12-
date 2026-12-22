@@ -1,3 +1,26 @@
+# Pythonバックエンド
+
+## Django認証基盤（導入準備）
+
+Djangoのプロジェクト設定とメールアドレスログイン用のカスタムユーザーモデルを追加しています。現在はPhase 0の土台であり、自己登録API、メール確認、ログインAPI、Next.jsログイン画面はまだ実装していません。
+
+### 起動確認（Windows PowerShell）
+
+backendフォルダで次を実行します。
+
+```powershell
+py -m pip install -r requirements.txt
+py manage.py check
+py manage.py migrate
+py manage.py runserver 8001
+```
+
+ヘルスチェック： http://127.0.0.1:8001/api/health/
+
+Djangoは移行準備中の間、backendフォルダ内の django-auth.sqlite3 を使用します。Next.js / FastAPIの nippo.db とは分離しています。アカウント認証が完成し、日報APIとDBの移行が終わるまでは、本番利用しないでください。
+
+---
+
 # FastAPIバックエンド
 
 Next.js画面とは分けて、PythonのFastAPIで日報APIと業務計画書APIを動かすフォルダです。SQLiteはプロジェクト直下の `nippo.db` を共用します。
@@ -207,4 +230,4 @@ DBを空にする場合は、FastAPIとNext.jsを停止してから次を実行�
 - FastAPI：backendフォルダから起動し、`http://127.0.0.1:8000` を使います。
 - Swagger：FastAPIが自動生成する `http://127.0.0.1:8000/docs` です。
 
-現在のリポジトリにはNext.js画面のソースファイルが含まれていません。そのため、画面のAPI呼び出し先をFastAPIへ変更する作業は、画面ソースを追加した後に行う必要があります。
+Next.js画面はリポジトリに復元済みです。現在の画面はNext.jsの /api/* ルートを利用しています。Djangoへの切り替えは認証APIと業務APIの移行が完了してから行います。

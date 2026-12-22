@@ -6,8 +6,27 @@
 ## アプリの構成
 
 - **Next.js画面**：`app` フォルダに画面と `/api/*` のAPIルートがあります。通常の画面操作ではこちらのAPIを使用します。
-- **Python FastAPI**：`backend` フォルダにあります。Swagger UIからAPI単体の動作確認ができます。現時点ではNext.js画面の `/api/*` とFastAPIのAPIはまだ接続していません。
-- **データベース**：どちらもプロジェクト直下の `nippo.db` を使用します。両方のAPIから同時に同じデータを書き換える運用は避けてください。
+- **Python FastAPI**：`backend/api` にあります。既存APIの移行が終わるまでの一時的なバックエンドです。
+- **Django認証基盤（導入中）**：`backend/config` と `backend/accounts` にプロジェクトとメールアドレス用ユーザーモデルを追加しました。認証APIとNext.js画面は次のフェーズで実装します。
+- **データベース**：Next.jsとFastAPIはプロジェクト直下の `nippo.db` を使用します。移行準備中のDjangoは `backend/django-auth.sqlite3` を一時的に使用します。両者はまだ連携していません。
+
+## Django認証基盤（導入準備）
+
+Djangoのプロジェクト設定と、メールアドレスをログインIDにするカスタムユーザーモデルを追加しています。現在は土台の段階で、自己登録・メール確認・ログインAPIおよびNext.jsのログイン画面は未実装です。
+
+Windows PowerShellでbackendフォルダへ移動し、依存関係をインストールします。
+
+```powershell
+cd backend
+py -m pip install -r requirements.txt
+py manage.py check
+py manage.py migrate
+py manage.py runserver 8001
+```
+
+確認URL： http://127.0.0.1:8001/api/health/
+
+Djangoの認証用DBは移行準備中のため `backend/django-auth.sqlite3` です。既存の日報DBとは分離しています。認証が完成するまでは、社内本番環境での利用はしないでください。
 
 ## FastAPIバックエンド（SwaggerでのAPI確認）
 
@@ -75,7 +94,7 @@ Swagger UI： http://127.0.0.1:8000/docs
 | Webブラウザ | アプリを表示するために使用 | Google Chrome、Microsoft Edgeなど |
 
 **SQLiteやMySQLを別途インストールする必要はありません。**  
-Next.js側では `sql.js` を使用します。FastAPI側はPython標準の `sqlite3` を使用します。
+Next.js側では `sql.js` を使用します。FastAPIとDjango側はPython標準のSQLite機能を使用します。Djangoは移行準備中のため別DBです。
 
 また、アプリの起動だけであれば、Visual Studio CodeやMicrosoft Excelも必須ではありません。Excelファイルを開いて内容を確認する場合は、Excelなどの対応ソフトを使用してください。
 

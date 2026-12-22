@@ -24,6 +24,30 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install Python dependencies
+        working-directory: backend
+        run: python -m pip install -r requirements.txt
+
+      - name: Check Django settings
+        working-directory: backend
+        run: python manage.py check
+
+      - name: Check Django migrations
+        working-directory: backend
+        run: python manage.py makemigrations --check --dry-run
+
+      - name: Run Django tests
+        working-directory: backend
+        run: python manage.py test
+
       - name: Run ESLint
         run: npm run lint
 
