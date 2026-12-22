@@ -368,3 +368,19 @@ URL：`/plans`
 - Python標準 sqlite3（FastAPI側のSQLite接続）
 - ExcelJS
 - Tailwind CSS
+
+## 月次集計
+
+日報一覧画面に「月次集計」を追加しました。対象月を選び、「月次集計を出力」を押すと、全社員の作業時間をExcelに出力します。
+
+- 「社員・分類別」シート：社員名、作業分類、合計作業時間、合計分
+- 「社員別」シート：社員名、合計作業時間、合計分
+
+月次集計はFastAPI側で実行します。画面のボタンを使うときは、Next.jsに加えてFastAPIも起動してください。
+
+\`\`\`powershell
+cd backend
+py -m uvicorn api.main:app --reload --port 8000
+\`\`\`
+
+集計対象は指定月の日報作業行です。作業時間は開始時刻から終了時刻までの分数で計算し、早出・残業などの別項目は含めません。pandasの集計結果とSQLの \`SUM\`・\`GROUP BY\` の結果を照合してからExcelを作成します。
