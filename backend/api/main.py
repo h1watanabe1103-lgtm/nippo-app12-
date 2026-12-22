@@ -1,7 +1,5 @@
 import math
 import re
-
-import pandas as pd
 import sqlite3
 from contextlib import closing
 from datetime import date, timedelta
@@ -9,6 +7,8 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
+
+import pandas as pd
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
