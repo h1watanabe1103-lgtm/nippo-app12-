@@ -1,5 +1,6 @@
 import Link from "next/link";
 import AppNavigation from "@/components/app-navigation";
+import MonthlySummaryExport from "@/components/monthly-summary-export";
 import { getDb } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
@@ -191,6 +192,8 @@ export default async function DailyReportListPage({
             </div>
           </section>
         )}
+
+        <MonthlySummaryExport />
 
         <section className="dashboard-history-section overflow-hidden rounded-xl border bg-white">
           <div className="dashboard-history-heading">

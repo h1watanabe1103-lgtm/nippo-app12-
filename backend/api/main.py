@@ -8,10 +8,13 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+import pandas as pd
+
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -1338,3 +1341,338 @@ async def export_business_plan(request: Request):
             {"error": "業務計画書Excelの作成に失敗しました。"},
             status_code=500,
         )
+
+
+# ------------------------------------------------------------
+# 月次集計
+# ------------------------------------------------------------
+
+def get_month_date_range(month: str) -> tuple[str, str]:
+    """YYYY-MMから、集計開始日と翌月の開始日を返します。"""
+    if not re.fullmatch(r"\d{4}-\d{2}", month):
+        raise ValueError("対象月はYYYY-MM形式で指定してください。")
+
+    try:
+        first_day = date.fromisoformat(month + "-01")
+    except ValueError:
+        raise ValueError("存在する年月を指定してください。")
+
+    if first_day.month == 12:
+        next_month = date(first_day.year + 1, 1, 1)
+    else:
+        next_month = date(first_day.year, first_day.month + 1, 1)
+
+    return first_day.isoformat(), next_month.isoformat()
+
+
+def get_monthly_summary_data(month: str) -> dict[str, Any]:
+    """
+    指定月の作業明細を取得し、pandasとSQLの集計結果を照合します。
+
+    集計対象はreport_itemsの作業行です。
+    作業時間は終了時刻から開始時刻を引いた分数です。
+    """
+    start_date, end_date = get_month_date_range(month)
+
+    with closing(get_connection()) as conn:
+        # 1. SQLで月内の作業明細を1行ずつ取得します。
+        work_rows = conn.execute(
+            """
+            SELECT
+                u.id AS user_id,
+                u.name AS employee_name,
+                ri.category AS category,
+                ri.start_time AS start_time,
+                ri.end_time AS end_time
+            FROM daily_reports AS dr
+            INNER JOIN users AS u ON u.id = dr.user_id
+            INNER JOIN report_items AS ri ON ri.daily_report_id = dr.id
+            WHERE dr.target_date >= ?
+              AND dr.target_date < ?
+            ORDER BY u.id, ri.category, dr.target_date, ri.start_time, ri.id
+            """,
+            (start_date, end_date),
+        ).fetchall()
+
+        # 2. 取得した作業明細をpandasの表にします。
+        columns = [
+            "user_id",
+            "employee_name",
+            "category",
+            "start_time",
+            "end_time",
+        ]
+        work_data = []
+
+        for row in work_rows:
+            work_data.append(dict(row))
+
+        work_frame = pd.DataFrame(work_data, columns=columns)
+
+        # 3. pandasで開始時刻と終了時刻を分に変換します。
+        if len(work_frame) > 0:
+            start_times = pd.to_datetime(
+                work_frame["start_time"],
+                format="%H:%M",
+            )
+            end_times = pd.to_datetime(
+                work_frame["end_time"],
+                format="%H:%M",
+            )
+
+            work_frame["work_minutes"] = (
+                (end_times - start_times).dt.total_seconds() / 60
+            ).astype(int)
+
+            # 4. 社員別・作業分類別に作業時間を合計します。
+            pandas_result = (
+                work_frame.groupby(
+                    ["user_id", "employee_name", "category"],
+                    as_index=False,
+                    sort=True,
+                )["work_minutes"]
+                .sum()
+            )
+            pandas_result = pandas_result.sort_values(
+                ["user_id", "category"]
+            ).reset_index(drop=True)
+        else:
+            pandas_result = pd.DataFrame(
+                columns=[
+                    "user_id",
+                    "employee_name",
+                    "category",
+                    "work_minutes",
+                ]
+            )
+
+        # 5. 同じ集計をSQLのSUM・GROUP BYでも実行します。
+        sql_rows = conn.execute(
+            """
+            SELECT
+                u.id AS user_id,
+                u.name AS employee_name,
+                ri.category AS category,
+                SUM(
+                    (
+                        CAST(SUBSTR(ri.end_time, 1, 2) AS INTEGER) * 60
+                        + CAST(SUBSTR(ri.end_time, 4, 2) AS INTEGER)
+                    )
+                    -
+                    (
+                        CAST(SUBSTR(ri.start_time, 1, 2) AS INTEGER) * 60
+                        + CAST(SUBSTR(ri.start_time, 4, 2) AS INTEGER)
+                    )
+                ) AS work_minutes
+            FROM daily_reports AS dr
+            INNER JOIN users AS u ON u.id = dr.user_id
+            INNER JOIN report_items AS ri ON ri.daily_report_id = dr.id
+            WHERE dr.target_date >= ?
+              AND dr.target_date < ?
+            GROUP BY u.id, u.name, ri.category
+            ORDER BY u.id, ri.category
+            """,
+            (start_date, end_date),
+        ).fetchall()
+
+        # 6. pandasとSQLの値を同じ形にして比較します。
+        pandas_values = []
+
+        for row in pandas_result.itertuples(index=False, name=None):
+            pandas_values.append(
+                (
+                    int(row[0]),
+                    str(row[1]),
+                    str(row[2]),
+                    int(row[3]),
+                )
+            )
+
+        sql_values = []
+
+        for row in sql_rows:
+            sql_values.append(
+                (
+                    int(row["user_id"]),
+                    str(row["employee_name"]),
+                    str(row["category"]),
+                    int(row["work_minutes"]),
+                )
+            )
+
+        if pandas_values != sql_values:
+            raise RuntimeError("pandasとSQLの月次集計結果が一致しません。")
+
+    # 7. 社員別の合計もpandasで計算します。
+    if len(pandas_result) > 0:
+        employee_frame = (
+            pandas_result.groupby(
+                ["user_id", "employee_name"],
+                as_index=False,
+                sort=True,
+            )["work_minutes"]
+            .sum()
+        )
+    else:
+        employee_frame = pd.DataFrame(
+            columns=["user_id", "employee_name", "work_minutes"]
+        )
+
+    category_rows = []
+
+    for row in pandas_result.itertuples(index=False, name=None):
+        category_rows.append(
+            {
+                "user_id": int(row[0]),
+                "employee_name": str(row[1]),
+                "category": str(row[2]),
+                "work_minutes": int(row[3]),
+            }
+        )
+
+    employee_rows = []
+
+    for row in employee_frame.itertuples(index=False, name=None):
+        employee_rows.append(
+            {
+                "user_id": int(row[0]),
+                "employee_name": str(row[1]),
+                "work_minutes": int(row[2]),
+            }
+        )
+
+    total_minutes = 0
+
+    for row in category_rows:
+        total_minutes = total_minutes + row["work_minutes"]
+
+    return {
+        "month": month,
+        "category_rows": category_rows,
+        "employee_rows": employee_rows,
+        "total_minutes": total_minutes,
+        "comparison_matched": True,
+    }
+
+
+def build_monthly_summary_excel(month: str, summary: dict[str, Any]) -> BytesIO:
+    """月次集計を2シートのExcelファイルにします。"""
+    workbook = Workbook()
+
+    # 1枚目：社員・作業分類別の集計
+    category_sheet = workbook.active
+    category_sheet.title = "社員・分類別"
+    category_sheet["A1"] = f"{month} 月次集計（社員・作業分類別）"
+    category_sheet.merge_cells("A1:D1")
+    category_sheet.append([])
+    category_sheet.append(
+        ["社員名", "作業分類", "合計作業時間", "合計分"]
+    )
+
+    for row in summary["category_rows"]:
+        category_sheet.append(
+            [
+                row["employee_name"],
+                row["category"],
+                format_minutes(row["work_minutes"]),
+                row["work_minutes"],
+            ]
+        )
+
+    category_data_end = category_sheet.max_row
+    category_sheet.append(
+        [
+            "全社員合計",
+            "",
+            format_minutes(summary["total_minutes"]),
+            summary["total_minutes"],
+        ]
+    )
+
+    # 2枚目：社員ごとの合計
+    employee_sheet = workbook.create_sheet("社員別")
+    employee_sheet["A1"] = f"{month} 月次集計（社員別）"
+    employee_sheet.merge_cells("A1:C1")
+    employee_sheet.append([])
+    employee_sheet.append(["社員名", "合計作業時間", "合計分"])
+
+    for row in summary["employee_rows"]:
+        employee_sheet.append(
+            [
+                row["employee_name"],
+                format_minutes(row["work_minutes"]),
+                row["work_minutes"],
+            ]
+        )
+
+    employee_data_end = employee_sheet.max_row
+    employee_sheet.append(
+        [
+            "全社員合計",
+            format_minutes(summary["total_minutes"]),
+            summary["total_minutes"],
+        ]
+    )
+
+    # 見出しと列幅を整えます。
+    for sheet, header_row, total_row in [
+        (category_sheet, 3, category_sheet.max_row),
+        (employee_sheet, 3, employee_sheet.max_row),
+    ]:
+        sheet["A1"].font = Font(bold=True, size=14)
+
+        for cell in sheet[header_row]:
+            cell.font = Font(bold=True)
+
+        for cell in sheet[total_row]:
+            cell.font = Font(bold=True)
+
+        sheet.freeze_panes = f"A{header_row + 1}"
+
+    category_sheet.auto_filter.ref = f"A3:D{category_data_end}"
+    category_sheet.column_dimensions["A"].width = 22
+    category_sheet.column_dimensions["B"].width = 20
+    category_sheet.column_dimensions["C"].width = 20
+    category_sheet.column_dimensions["D"].width = 12
+
+    employee_sheet.auto_filter.ref = f"A3:C{employee_data_end}"
+    employee_sheet.column_dimensions["A"].width = 22
+    employee_sheet.column_dimensions["B"].width = 20
+    employee_sheet.column_dimensions["C"].width = 12
+
+    output = BytesIO()
+    workbook.save(output)
+    output.seek(0)
+
+    return output
+
+
+@app.get("/reports/monthly-summary/export", tags=["月次集計"])
+def export_monthly_summary(month: str = Query(...)):
+    """指定月の作業時間を集計し、Excelファイルを返します。"""
+    try:
+        summary = get_monthly_summary_data(month)
+        output = build_monthly_summary_excel(month, summary)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    except RuntimeError:
+        raise HTTPException(
+            status_code=500,
+            detail="月次集計の照合に失敗しました。集計内容を確認してください。",
+        )
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="月次集計Excelの作成に失敗しました。",
+        )
+
+    filename = f"{month.replace('-', '')}月次集計.xlsx"
+
+    return StreamingResponse(
+        output,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
+            "Cache-Control": "no-store",
+        },
+    )
