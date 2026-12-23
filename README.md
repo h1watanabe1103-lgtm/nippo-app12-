@@ -6,7 +6,7 @@
 
 ## Docker Composeで起動する方法
 
-Docker Desktopをインストールして起動した状態で、プロジェクトの一番上のフォルダ（compose.yaml がある場所）から実行します。
+Docker Desktopをインストールして起動した状態で、プロジェクトの一番上のフォルダ（`compose.yaml` がある場所）から実行します。
 
 ### 初回起動
 
@@ -27,7 +27,7 @@ Next.jsとFastAPIのDockerイメージを作成し、2つのコンテナをま�
 docker compose up
 ```
 
-停止するときは、起動中のターミナルで Ctrl + C を押した後、次を実行します。
+停止するときは、起動中のターミナルで `Ctrl + C` を押した後、次を実行します。
 
 ```powershell
 docker compose down
@@ -35,11 +35,11 @@ docker compose down
 
 ### データベースについて
 
-Docker Composeでは、Next.jsとFastAPIが同じ /data/nippo.db を使用します。データは nippo_data という名前付きボリュームに保存されるため、docker compose down でコンテナを削除しても残ります。
+Docker Composeでは、Next.jsとFastAPIが同じ `/data/nippo.db` を使用します。データは `nippo_data` という名前付きボリュームに保存されるため、`docker compose down` でコンテナを削除しても残ります。
 
-**注意：** docker compose down -v を実行すると、保存した日報などのデータも削除されます。データを消してよい場合以外は、-v を付けないでください。
+**注意：** `docker compose down -v` を実行すると、保存した日報などのデータも削除されます。データを消してよい場合以外は、`-v` を付けないでください。
 
-FastAPIの接続先は、ブラウザからアクセスできるように初期設定で http://127.0.0.1:8000 にしています。変更する場合は .env の NEXT_PUBLIC_FASTAPI_URL を設定し、イメージを再ビルドしてください。この値はNext.jsのビルド時に画面へ反映されます。
+FastAPIの接続先は、ブラウザからアクセスできるように初期設定で `http://127.0.0.1:8000` にしています。変更する場合は `.env` の `NEXT_PUBLIC_FASTAPI_URL` を設定し、イメージを再ビルドしてください。この値はNext.jsのビルド時に画面へ反映されます。
 
 ## アプリの構成
 
