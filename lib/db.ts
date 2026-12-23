@@ -4,7 +4,9 @@ import path from "node:path";
 
 let database: Database | null = null;
 let databaseFileSignature: string | null = null;
-const dbPath = path.join(process.cwd(), "nippo.db");
+const dbPath = process.env.NIPPO_DB_PATH
+  ? path.resolve(process.env.NIPPO_DB_PATH)
+  : path.join(process.cwd(), "nippo.db");
 
 /**
  * Next.js can bundle a route handler and a Server Component separately.
