@@ -1,0 +1,30 @@
+# Git
+.git
+.github
+
+# Node.js / Next.js
+node_modules
+.next
+out
+coverage
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# Python
+.venv
+backend/.venv
+**/__pycache__
+**/*.py[cod]
+.pytest_cache
+
+# ローカル設定・DB
+.env
+.env.*
+!.env.example
+nippo.db
+nippo.db-*
+backend/django.sqlite3
+
+# OS
+.DS_Store
