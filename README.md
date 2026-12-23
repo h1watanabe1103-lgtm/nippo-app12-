@@ -3,6 +3,44 @@
 社内の日報と業務計画書を入力・保存し、Excel形式で出力するWebアプリです。  
 画面と画面用APIはNext.js、TypeScript、SQL.js、ExcelJSで構成しています。`backend` フォルダには、別途起動できるPython FastAPI版のAPIを配置しています。
 
+
+## Docker Composeで起動する方法
+
+Docker Desktopをインストールして起動した状態で、プロジェクトの一番上のフォルダ（`compose.yaml` がある場所）から実行します。
+
+### 初回起動
+
+```powershell
+docker compose up --build
+```
+
+Next.jsとFastAPIのDockerイメージを作成し、2つのコンテナをまとめて起動します。APIの起動確認が終わってからNext.jsが起動します。
+
+### ブラウザで確認
+
+- Next.js画面：http://localhost:3000
+- FastAPIのSwagger UI：http://localhost:8000/docs
+
+### 2回目以降の起動・停止
+
+```powershell
+docker compose up
+```
+
+停止するときは、起動中のターミナルで `Ctrl + C` を押した後、次を実行します。
+
+```powershell
+docker compose down
+```
+
+### データベースについて
+
+Docker Composeでは、Next.jsとFastAPIが同じ `/data/nippo.db` を使用します。データは `nippo_data` という名前付きボリュームに保存されるため、`docker compose down` でコンテナを削除しても残ります。
+
+**注意：** `docker compose down -v` を実行すると、保存した日報などのデータも削除されます。データを消してよい場合以外は、`-v` を付けないでください。
+
+FastAPIの接続先は、ブラウザからアクセスできるように初期設定で `http://127.0.0.1:8000` にしています。変更する場合は `.env` の `NEXT_PUBLIC_FASTAPI_URL` を設定し、イメージを再ビルドしてください。この値はNext.jsのビルド時に画面へ反映されます。
+
 ## アプリの構成
 
 - **Next.js画面**：`app` フォルダに画面と `/api/*` のAPIルートがあります。通常の画面操作ではこちらのAPIを使用します。

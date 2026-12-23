@@ -1,4 +1,5 @@
 import math
+import os
 import re
 import sqlite3
 from contextlib import closing
@@ -27,7 +28,13 @@ from pydantic import (
     model_validator,
 )
 
-DB_PATH = Path(__file__).resolve().parents[2] / "nippo.db"
+DB_PATH = Path(
+    os.environ.get(
+        "NIPPO_DB_PATH",
+        str(Path(__file__).resolve().parents[2] / "nippo.db"),
+    )
+)
+DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 TEMPLATE_PATH = Path(__file__).resolve().parents[1] / "templates" / "print-template.xlsx"
 MIN_WORK_MINUTES = 8 * 60
 MAX_WORK_MINUTES = 20 * 60
