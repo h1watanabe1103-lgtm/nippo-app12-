@@ -1,7 +1,8 @@
 import Link from "next/link";
 import AppNavigation from "@/components/app-navigation";
 import MonthlySummaryExport from "@/components/monthly-summary-export";
-import { getDb } from "@/lib/db";
+import { getFastApiData } from "@/lib/fastapi-server";
+import { fastApiUrl } from "@/lib/fastapi-client";
 
 export const dynamic = "force-dynamic";
 
@@ -27,46 +28,40 @@ export default async function DailyReportListPage({
   searchParams: Promise<SearchParams>;
 }) {
   const params = await searchParams;
-  const db = await getDb();
-  const employeesStatement = db.prepare("SELECT id, name FROM users ORDER BY id");
-  const employees: Employee[] = [];
-  try {
-    while (employeesStatement.step()) {
-      const row = employeesStatement.getAsObject() as Record<string, unknown>;
-      employees.push({ id: Number(row.id), name: String(row.name) });
-    }
-  } finally {
-    employeesStatement.free();
-  }
+  const userResult = await getFastApiData<{ users: Employee[] }>("/users");
+  const employees = userResult.users;
 
   const requestedUserId = Number(params.userId);
   const selectedUser = employees.find((employee) => employee.id === requestedUserId) ?? employees[0];
-  const reports: ReportRow[] = [];
 
-  if (selectedUser) {
-    const statement = db.prepare(`
-      SELECT
-        dr.target_date AS targetDate,
-        CASE
-          WHEN dr.report_status IN ('saved', 'submitted')
-            OR EXISTS (SELECT 1 FROM report_items ri WHERE ri.daily_report_id = dr.id)
-            OR COALESCE(dr.reflection, '') <> ''
-            OR COALESCE(dr.late_early_out_minutes, 0) <> 0
-          THEN 1 ELSE 0
-        END AS hasDailyReport,
-        CASE WHEN dr.plan_status = 'saved' THEN 1 ELSE 0 END AS hasBusinessPlan,
-        COALESCE(dr.reflection, '') AS reflection
-      FROM daily_reports dr
-      WHERE dr.user_id = ?
-      ORDER BY dr.target_date DESC, dr.id DESC
-    `);
-    try {
-      statement.bind([selectedUser.id]);
-      while (statement.step()) reports.push(statement.getAsObject() as ReportRow);
-    } finally {
-      statement.free();
-    }
-  }
+  type ApiReportRow = {
+    target_date: string;
+    reflection: string;
+    report_status: string;
+    plan_status: string;
+    late_early_out_minutes: number;
+    early_minutes: number;
+    overtime_minutes: number;
+    item_count: number;
+  };
+
+  const apiReportResult = selectedUser
+    ? await getFastApiData<{ reports: ApiReportRow[] }>(`/reports?userId=${selectedUser.id}`)
+    : { reports: [] };
+
+  const reports: ReportRow[] = apiReportResult.reports.map((report) => ({
+    targetDate: report.target_date,
+    hasDailyReport: (
+      ["saved", "submitted"].includes(report.report_status) ||
+      Number(report.item_count) > 0 ||
+      Boolean(report.reflection) ||
+      Number(report.late_early_out_minutes) !== 0 ||
+      Number(report.early_minutes) !== 0 ||
+      Number(report.overtime_minutes) !== 0
+    ) ? 1 : 0,
+    hasBusinessPlan: report.plan_status === "saved" ? 1 : 0,
+    reflection: report.reflection ?? "",
+  }));
 
   const userQuery = selectedUser ? `?userId=${selectedUser.id}` : "";
   const savedReportCount = reports.filter((report) => report.hasDailyReport === 1).length;
@@ -248,7 +243,7 @@ export default async function DailyReportListPage({
                   <td className="max-w-xs truncate p-4 text-slate-600">{report.reflection}</td>
                   <td className="p-4">
                     <div className="flex flex-col items-start gap-2">
-                      <a href={`/api/print/report?date=${encodeURIComponent(report.targetDate)}&userId=${selectedUser.id}`}
+                      <a href={fastApiUrl(`/print/report?date=${encodeURIComponent(report.targetDate)}&userId=${selectedUser.id}`)}
                         className="dashboard-row-link">
                         2シートをExcel出力
                       </a>

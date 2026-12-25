@@ -51,7 +51,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:3000", "http://127.0.0.1:3000", "http://localhost:3001"],
     allow_credentials=True,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -886,7 +886,7 @@ def create_user(user: UserCreate):
         try:
             cursor = conn.execute("INSERT INTO users (name) VALUES (?)", (user.name,))
             conn.commit()
-            return {"id": cursor.lastrowid, "name": user.name}
+            return {"id": cursor.lastrowid, "name": user.name, "user": {"id": cursor.lastrowid, "name": user.name}}
         except sqlite3.IntegrityError as error:
             conn.rollback()
             raise HTTPException(status_code=400, detail="社員を登録できませんでした。") from error
@@ -1058,6 +1058,10 @@ def list_reports(
                 dr.target_date,
                 dr.reflection,
                 dr.report_status,
+                dr.plan_status,
+                dr.late_early_out_minutes,
+                dr.early_minutes,
+                dr.overtime_minutes,
                 COUNT(ri.id) AS item_count
             FROM daily_reports AS dr
             INNER JOIN users AS u ON u.id = dr.user_id
@@ -1683,3 +1687,9 @@ def export_monthly_summary(month: str = Query(...)):
             "Cache-Control": "no-store",
         },
     )
+
+
+# 画面で使用する社員・作業分類・登録済み作業・Excel出力APIをFastAPIへ統一します。
+from .compat_routes import router as compatibility_router
+
+app.include_router(compatibility_router)

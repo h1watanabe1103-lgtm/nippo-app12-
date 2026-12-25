@@ -1,7 +1,7 @@
 # 社内日報・業務計画システム
 
 社内の日報と業務計画書を入力・保存し、Excel形式で出力するWebアプリです。  
-画面と画面用APIはNext.js、TypeScript、SQL.js、ExcelJSで構成しています。`backend` フォルダには、別途起動できるPython FastAPI版のAPIを配置しています。
+画面はNext.js・TypeScriptで構成し、日報・業務計画書・社員管理・作業分類・登録済み作業・Excel出力のAPI処理はPython FastAPIに統一しています。
 
 
 ## Docker Composeで起動する方法
@@ -43,8 +43,9 @@ FastAPIの接続先は、ブラウザからアクセスできるように初期�
 
 ## アプリの構成
 
-- **Next.js画面**：`app` フォルダに画面と `/api/*` のAPIルートがあります。通常の画面操作ではこちらのAPIを使用します。
-- **Python FastAPI**：`backend` フォルダにあります。Swagger UIからAPI単体の動作確認ができます。現時点ではNext.js画面の `/api/*` とFastAPIのAPIはまだ接続していません。
+- **Next.js画面**：`app` フォルダに画面があります。ブラウザからFastAPIへ直接リクエストします。
+- **Python FastAPI**：`backend` フォルダにあります。日報・業務計画書・社員・作業分類・登録済み作業・Excel出力を担当します。Swagger UIは `http://localhost:8000/docs` です。
+- **Next.jsの旧 `/api/*` ルート**：移行前のコードとして残していますが、現在の画面操作では使用しません。
 - **Django**：基本導入のみです。単独で起動確認できますが、Next.jsやFastAPIとはまだ接続していません。
 - **データベース**：Next.jsとFastAPIはプロジェクト直下の `nippo.db` を使用します。Djangoは `backend/django.sqlite3` を使用します。
 
@@ -123,8 +124,9 @@ Swagger UI： http://127.0.0.1:8000/docs
 
 | 必要なもの | 用途 | 必要なバージョン・備考 |
 |---|---|---|
-| Node.js | アプリを動かすために必要 | **20.9.0以上**。LTS版を推奨 |
+| Node.js | Next.jsの画面を動かすために必要 | **20.9.0以上**。LTS版を推奨 |
 | npm | 必要なプログラムをインストールするために使用 | Node.jsと一緒にインストールされます |
+| Python | API処理を動かすために必要 | **3.12以上**を推奨 |
 | Git | GitHubからソースコードを取得するために使用 | ZIPで取得する場合は不要 |
 | Webブラウザ | アプリを表示するために使用 | Google Chrome、Microsoft Edgeなど |
 
@@ -220,9 +222,27 @@ npm ci
 
 インストール中にエラーが発生した場合は、まず手順4のフォルダ確認と、手順1のNode.js・npmのバージョン確認を行ってください。
 
-### 手順6. アプリを起動する
+### 手順6. FastAPIとNext.jsを起動する
 
-次のコマンドを実行します。
+現在のAPI処理はPythonのFastAPIで行うため、ターミナルを2つ使用します。
+
+**ターミナル1：FastAPI**
+
+プロジェクト直下から実行します。
+
+```powershell
+cd backend
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+py -m pip install -r requirements.txt
+py -m uvicorn api.main:app --reload --port 8000
+```
+
+Swagger UI：http://127.0.0.1:8000/docs
+
+**ターミナル2：Next.js**
+
+別のPowerShellを開き、プロジェクト直下で実行します。
 
 ```powershell
 npm run dev
@@ -250,22 +270,24 @@ Ctrl + C
 
 ## 3. 2回目以降の起動方法
 
-初回セットアップが完了していれば、毎回ライブラリをインストールする必要はありません。
+初回セットアップが完了していれば、毎回ライブラリをインストールする必要はありません。FastAPIとNext.jsをそれぞれ別のPowerShellで起動します。
 
-1. PowerShellを開きます。
-2. アプリのフォルダに移動します。
+**ターミナル1：FastAPI**
+
+```powershell
+cd "$HOME\nippo-app12-\backend"
+.\.venv\Scripts\Activate.ps1
+py -m uvicorn api.main:app --reload --port 8000
+```
+
+**ターミナル2：Next.js**
 
 ```powershell
 cd "$HOME\nippo-app12-"
-```
-
-3. アプリを起動します。
-
-```powershell
 npm run dev
 ```
 
-4. ブラウザで [http://localhost:3000](http://localhost:3000) を開きます。
+ブラウザで [http://localhost:3000](http://localhost:3000) を開きます。
 
 ZIPでダウンロードした場合は、実際に展開したフォルダの場所に合わせて `cd` のパスを変更してください。
 
@@ -296,7 +318,7 @@ npm run start
 ## 6. データベースについて
 
 - データベースファイルは、プロジェクト直下の `nippo.db` です。
-- Next.js側は `better-sqlite3`、FastAPI側はPython標準の `sqlite3` を使用します。
+- 画面からのデータ取得・保存はFastAPIがPython標準の `sqlite3` を使用して行います。Next.jsの旧APIルートは移行前のコードとして残っていますが、現在の画面操作では使用しません。
 - 初回起動時に必要なテーブルを作成します。社員名は画面の「名前の設定・管理」から登録します。
 - GitHubから取得した時点で `nippo.db` が含まれている場合は、そのファイルのデータを読み込んで使用します。
 - アプリに入力したデータは、起動しているPCの `nippo.db` に保存されます。別のPCへ自動で同期される仕組みではありません。
@@ -414,7 +436,7 @@ URL：`/plans`
 - 「社員・分類別」シート：社員名、作業分類、合計作業時間、合計分
 - 「社員別」シート：社員名、合計作業時間、合計分
 
-月次集計はFastAPI側で実行します。画面のボタンを使うときは、Next.jsに加えてFastAPIも起動してください。
+日報一覧・入力画面からの月次集計を含むAPI処理はFastAPI側で実行します。Docker Composeを使う場合はNext.jsとFastAPIがまとめて起動します。
 
 ```powershell
 cd backend

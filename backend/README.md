@@ -21,7 +21,7 @@ Djangoは `backend/django.sqlite3` を使用し、既存の `nippo.db` とは分
 
 # FastAPIバックエンド
 
-Next.js画面とは分けて、PythonのFastAPIで日報APIと業務計画書APIを動かすフォルダです。SQLiteはプロジェクト直下の `nippo.db` を共用します。
+Next.js画面から呼び出すPython FastAPIのAPIを配置しています。日報・業務計画書・社員・作業分類・登録済み作業・Excel出力を担当します。SQLiteはNext.js画面と同じ `nippo.db` を使用します。
 
 ## フォルダ構成
 
@@ -228,7 +228,7 @@ DBを空にする場合は、FastAPIとNext.jsを停止してから次を実行�
 - FastAPI：backendフォルダから起動し、`http://127.0.0.1:8000` を使います。
 - Swagger：FastAPIが自動生成する `http://127.0.0.1:8000/docs` です。
 
-Next.js画面はリポジトリに含まれています。現在の画面はNext.jsの `/api/*` ルートを利用しており、DjangoやFastAPIとはまだ接続していません。
+Next.js画面は `NEXT_PUBLIC_FASTAPI_URL` を接続先として使用します。Docker Compose内のNext.jsサーバーからFastAPIへアクセスするときは `FASTAPI_INTERNAL_URL=http://api:8000` を使用します。Djangoは基本導入のみで、日報APIとは接続していません。
 
 ## 月次集計
 

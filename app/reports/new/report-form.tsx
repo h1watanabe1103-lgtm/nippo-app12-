@@ -1,4 +1,5 @@
 "use client";
+import { fastApiUrl } from "@/lib/fastapi-client";
 
 import Link from "next/link";
 import AppNavigation from "@/components/app-navigation";
@@ -121,7 +122,7 @@ export default function DailyReportForm({
 
     const controller = new AbortController();
     let active = true;
-    fetch(`/api/work-categories?userId=${encodeURIComponent(String(form.userId))}`, {
+    fetch(fastApiUrl(`/work-categories?userId=${encodeURIComponent(String(form.userId))}`), {
       signal: controller.signal,
       cache: "no-store",
     })
@@ -158,7 +159,7 @@ export default function DailyReportForm({
 
     const controller = new AbortController();
     let active = true;
-    fetch(`/api/saved-work-items?userId=${encodeURIComponent(String(form.userId))}`, {
+    fetch(fastApiUrl(`/saved-work-items?userId=${encodeURIComponent(String(form.userId))}`), {
       signal: controller.signal,
       cache: "no-store",
     })
@@ -202,7 +203,7 @@ export default function DailyReportForm({
       userId: String(form.userId),
     });
 
-    fetch(`/api/reports?${params.toString()}`, { signal: controller.signal })
+    fetch(fastApiUrl(`/reports?${params.toString()}`), { signal: controller.signal })
       .then(async (response) => {
         const result = await response.json() as {
           error?: string;
@@ -338,7 +339,7 @@ export default function DailyReportForm({
     setSavingCategory(true);
     setCategoryError("");
     try {
-      const response = await fetch("/api/work-categories", {
+      const response = await fetch(fastApiUrl("/work-categories"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ userId: form.userId, name }),
@@ -377,7 +378,7 @@ export default function DailyReportForm({
     setDeletingCategory(name);
     setCategoryError("");
     try {
-      const response = await fetch("/api/work-categories", {
+      const response = await fetch(fastApiUrl("/work-categories"), {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ userId: form.userId, name }),
@@ -431,7 +432,7 @@ export default function DailyReportForm({
     setExporting(true);
     setErrors([]);
     try {
-      const response = await fetch("/api/print/daily", {
+      const response = await fetch(fastApiUrl("/print/daily"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(form),
@@ -467,7 +468,7 @@ export default function DailyReportForm({
     setErrors([]);
     setSaving(true);
     try {
-      const response = await fetch("/api/reports", {
+      const response = await fetch(fastApiUrl("/reports"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...form, createOnly: Boolean(copyFrom) }),

@@ -1,4 +1,5 @@
 "use client";
+import { fastApiUrl } from "@/lib/fastapi-client";
 
 import { useState } from "react";
 
@@ -24,13 +25,8 @@ export default function MonthlySummaryExport() {
     setSuccessMessage("");
 
     try {
-      const apiBase = (
-        process.env.NEXT_PUBLIC_FASTAPI_URL ?? "http://127.0.0.1:8000"
-      ).replace(/\/$/, "");
-
       const response = await fetch(
-        apiBase + "/reports/monthly-summary/export?" +
-          new URLSearchParams({ month }),
+        fastApiUrl("/reports/monthly-summary/export?" + new URLSearchParams({ month })),
       );
 
       if (!response.ok) {

@@ -11,6 +11,7 @@ services:
     environment:
       NODE_ENV: production
       NIPPO_DB_PATH: /data/nippo.db
+      FASTAPI_INTERNAL_URL: http://api:8000
     volumes:
       - nippo_data:/data
     depends_on:
