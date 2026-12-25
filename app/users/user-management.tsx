@@ -1,4 +1,5 @@
 "use client";
+import { fastApiUrl } from "@/lib/fastapi-client";
 
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
@@ -24,7 +25,7 @@ export default function UserManagement({ users }: { users: UserRecord[] }) {
     setMessage("");
     setSavingId("new");
     try {
-      const response = await fetch("/api/users", {
+      const response = await fetch(fastApiUrl("/users"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: newName }),
@@ -49,7 +50,7 @@ export default function UserManagement({ users }: { users: UserRecord[] }) {
     setMessage("");
     setSavingId(userId);
     try {
-      const response = await fetch("/api/users", {
+      const response = await fetch(fastApiUrl("/users"), {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: userId, name }),
