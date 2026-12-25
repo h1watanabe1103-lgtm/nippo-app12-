@@ -1,4 +1,5 @@
 "use client";
+import { fastApiUrl } from "@/lib/fastapi-client";
 
 import { useEffect, useState, type FormEvent } from "react";
 import AppNavigation from "@/components/app-navigation";
@@ -57,7 +58,7 @@ export default function SavedWorkManager({ users, initialUserId }: Props) {
 
     const controller = new AbortController();
     let active = true;
-    fetch(`/api/saved-work-items?userId=${encodeURIComponent(String(userId))}`, {
+    fetch(fastApiUrl(`/saved-work-items?userId=${encodeURIComponent(String(userId))}`), {
       signal: controller.signal,
       cache: "no-store",
     })
@@ -106,7 +107,7 @@ export default function SavedWorkManager({ users, initialUserId }: Props) {
     setMessage("");
     setSaving(true);
     try {
-      const response = await fetch("/api/saved-work-items", {
+      const response = await fetch(fastApiUrl("/saved-work-items"), {
         method: editingId === null ? "POST" : "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ userId, ...form, ...(editingId === null ? {} : { id: editingId }) }),
@@ -153,7 +154,7 @@ export default function SavedWorkManager({ users, initialUserId }: Props) {
     setMessage("");
     setDeletingId(item.id);
     try {
-      const response = await fetch("/api/saved-work-items", {
+      const response = await fetch(fastApiUrl("/saved-work-items"), {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ userId, id: item.id }),
