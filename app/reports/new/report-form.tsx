@@ -267,18 +267,16 @@ export default function DailyReportForm({
     [form.items, form.earlyMinutes, form.overtimeMinutes, form.lateEarlyOutMinutes]
   );
   // 入力済みの作業だけを一覧表示します。空の入力行は一覧に出しません。
-  const overviewRows = form.items
-    .map((row, index) => ({ row, index }))
-    .filter(({ row }) =>
-      Boolean(
-        row.startTime ||
-        row.endTime ||
-        row.content.trim() ||
-        row.deliverable.trim() ||
-        row.issueAndAction.trim() ||
-        row.isCompleted
-      )
-    );
+  const overviewRows = form.items.filter((row) =>
+    Boolean(
+      row.startTime ||
+      row.endTime ||
+      row.content.trim() ||
+      row.deliverable.trim() ||
+      row.issueAndAction.trim() ||
+      row.isCompleted
+    )
+  );
   const printRows = Array.from(
     { length: Math.max(27, form.items.length) },
     (_, index) => form.items[index] ?? null
@@ -620,11 +618,10 @@ export default function DailyReportForm({
                   </p>
                 ) : (
                   <ul className="space-y-2">
-                    {overviewRows.map(({ row, index }) => (
+                    {overviewRows.map((row) => (
                       <li key={row.id} className="flex flex-col gap-3 rounded-lg border bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-xs font-semibold text-slate-500">作業 {index + 1}</span>
                             <span className="rounded bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">
                               {row.category || "分類未設定"}
                             </span>
@@ -658,10 +655,9 @@ export default function DailyReportForm({
                 )}
               </div>
               <div className="space-y-4">
-                {form.items.map((row, index) => (
+                {form.items.map((row) => (
                   <div id={`work-row-${row.id}`} key={row.id} className="app-item-card app-work-row rounded-lg border bg-slate-50 p-4 scroll-mt-32">
-                    <div className="mb-3 flex justify-between">
-                      <h3 className="font-medium">作業 {index + 1}</h3>
+                    <div className="mb-3 flex justify-end">
                       <button type="button" onClick={() => setForm((v) => ({
                         ...v, items: v.items.filter((item) => item.id !== row.id),
                       }))} className="text-sm text-red-600">削除</button>
