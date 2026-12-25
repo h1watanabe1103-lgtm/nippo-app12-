@@ -1,4 +1,4 @@
-import { getDb } from "@/lib/db";
+import { getFastApiData } from "@/lib/fastapi-server";
 import { WORK_CATEGORIES, type UserOption } from "@/types/daily-report";
 import DailyReportForm from "./report-form";
 
@@ -16,17 +16,8 @@ export default async function NewDailyReportPage({
   searchParams: Promise<SearchParams>;
 }) {
   const params = await searchParams;
-  const db = await getDb();
-  const statement = db.prepare("SELECT id, name FROM users ORDER BY id");
-  const users: UserOption[] = [];
-  try {
-    while (statement.step()) {
-      const row = statement.getAsObject() as Record<string, unknown>;
-      users.push({ id: Number(row.id), name: String(row.name) });
-    }
-  } finally {
-    statement.free();
-  }
+  const userResult = await getFastApiData<{ users: UserOption[] }>("/users");
+  const users = userResult.users;
 
   const copyFrom = params.copyFrom && /^\d{4}-\d{2}-\d{2}$/.test(params.copyFrom)
     ? params.copyFrom
@@ -42,21 +33,12 @@ export default async function NewDailyReportPage({
     ? requestedUserId
     : users[0]?.id;
 
-  const initialCategories: string[] = [...WORK_CATEGORIES];
+  let initialCategories: string[] = [...WORK_CATEGORIES];
   if (initialUserId !== undefined) {
-    const categoryStatement = db.prepare(
-      "SELECT name FROM user_work_categories WHERE user_id = ? ORDER BY id"
+    const categoryResult = await getFastApiData<{ categories: string[] }>(
+      `/work-categories?userId=${initialUserId}`,
     );
-    try {
-      categoryStatement.bind([initialUserId]);
-      while (categoryStatement.step()) {
-        const row = categoryStatement.getAsObject() as Record<string, unknown>;
-        const name = String(row.name ?? "");
-        if (name && !initialCategories.includes(name)) initialCategories.push(name);
-      }
-    } finally {
-      categoryStatement.free();
-    }
+    initialCategories = categoryResult.categories;
   }
 
   return (
