@@ -11,21 +11,17 @@ from pydantic import ValidationError
 from openpyxl import load_workbook
 
 from .main import (
-    DB_PATH,
     TEMPLATE_PATH,
-    WORK_CATEGORIES,
-    ApiModel,
     BusinessPlanInput,
     DailyReportCreate,
-    UserCreate,
-    app,
-    build_business_plan_excel,
     calculate_summary,
     get_connection,
     load_business_plan,
     load_report,
     time_to_minutes,
     validate_business_plan,
+    get_next_japanese_business_day,
+    minutes_to_label,
 )
 
 router = APIRouter()
@@ -158,7 +154,6 @@ def _make_workbook(plan: BusinessPlanInput, user_name: str, daily_report=None) -
         target_date = date.fromisoformat(plan.target_date)
         planned_date = date.fromisoformat(plan.target_date)
         # 既存FastAPIの営業日計算を使用します。
-        from .main import get_next_japanese_business_day, minutes_to_label
         planned_date = get_next_japanese_business_day(target_date)
 
         plan_sheet["G3"] = f"：　{target_date.year}年　{target_date.month}月　{target_date.day}日"
