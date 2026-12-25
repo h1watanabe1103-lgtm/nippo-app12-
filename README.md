@@ -1,7 +1,7 @@
 # 社内日報・業務計画システム
 
 社内の日報と業務計画書を入力・保存し、Excel形式で出力するWebアプリです。  
-画面と画面用APIはNext.js、TypeScript、SQL.js、ExcelJSで構成しています。`backend` フォルダには、別途起動できるPython FastAPI版のAPIを配置しています。
+画面はNext.js・TypeScriptで構成し、日報・業務計画書・社員管理・作業分類・登録済み作業・Excel出力のAPI処理はPython FastAPIに統一しています。
 
 
 ## Docker Composeで起動する方法
@@ -43,8 +43,9 @@ FastAPIの接続先は、ブラウザからアクセスできるように初期�
 
 ## アプリの構成
 
-- **Next.js画面**：`app` フォルダに画面と `/api/*` のAPIルートがあります。通常の画面操作ではこちらのAPIを使用します。
-- **Python FastAPI**：`backend` フォルダにあります。Swagger UIからAPI単体の動作確認ができます。現時点ではNext.js画面の `/api/*` とFastAPIのAPIはまだ接続していません。
+- **Next.js画面**：`app` フォルダに画面があります。ブラウザからFastAPIへ直接リクエストします。
+- **Python FastAPI**：`backend` フォルダにあります。日報・業務計画書・社員・作業分類・登録済み作業・Excel出力を担当します。Swagger UIは `http://localhost:8000/docs` です。
+- **Next.jsの旧 `/api/*` ルート**：移行前のコードとして残していますが、現在の画面操作では使用しません。
 - **Django**：基本導入のみです。単独で起動確認できますが、Next.jsやFastAPIとはまだ接続していません。
 - **データベース**：Next.jsとFastAPIはプロジェクト直下の `nippo.db` を使用します。Djangoは `backend/django.sqlite3` を使用します。
 
@@ -414,7 +415,7 @@ URL：`/plans`
 - 「社員・分類別」シート：社員名、作業分類、合計作業時間、合計分
 - 「社員別」シート：社員名、合計作業時間、合計分
 
-月次集計はFastAPI側で実行します。画面のボタンを使うときは、Next.jsに加えてFastAPIも起動してください。
+日報一覧・入力画面からの月次集計を含むAPI処理はFastAPI側で実行します。Docker Composeを使う場合はNext.jsとFastAPIがまとめて起動します。
 
 ```powershell
 cd backend
