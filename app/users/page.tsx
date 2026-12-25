@@ -1,6 +1,6 @@
 import Link from "next/link";
 import AppNavigation from "@/components/app-navigation";
-import { getDb } from "@/lib/db";
+import { getFastApiData } from "@/lib/fastapi-server";
 import UserManagement from "./user-management";
 
 export const dynamic = "force-dynamic";
@@ -8,17 +8,8 @@ export const dynamic = "force-dynamic";
 type UserRecord = { id: number; name: string };
 
 export default async function UserManagementPage() {
-  const db = await getDb();
-  const statement = db.prepare("SELECT id, name FROM users ORDER BY id");
-  const users: UserRecord[] = [];
-  try {
-    while (statement.step()) {
-      const row = statement.getAsObject() as Record<string, unknown>;
-      users.push({ id: Number(row.id), name: String(row.name ?? "") });
-    }
-  } finally {
-    statement.free();
-  }
+  const userResult = await getFastApiData<{ users: UserRecord[] }>("/users");
+  const users = userResult.users;
 
   return (
     <main className="app-page min-h-screen bg-slate-50 px-4 py-8 text-slate-900 sm:px-6">
