@@ -1,4 +1,5 @@
 "use client";
+import { fastApiUrl } from "@/lib/fastapi-client";
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
@@ -91,7 +92,7 @@ export default function BusinessPlanForm({
           date: form.targetDate,
           userId: String(form.userId),
         });
-        const response = await fetch(`/api/plans?${params.toString()}`);
+        const response = await fetch(fastApiUrl(`/plans?${params.toString()}`));
         const result = await response.json() as {
           plan?: {
             proposalCount: number;
@@ -188,7 +189,7 @@ export default function BusinessPlanForm({
         userId: String(form.userId),
         source: "previous",
       });
-      const response = await fetch(`/api/plans?${params.toString()}`);
+      const response = await fetch(fastApiUrl(`/plans?${params.toString()}`));
       const result = await response.json() as {
         plan?: {
           targetDate: string;
@@ -226,7 +227,7 @@ export default function BusinessPlanForm({
     setErrors([]);
     setExporting(true);
     try {
-      const response = await fetch("/api/print/plan", {
+      const response = await fetch(fastApiUrl("/print/plan"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(form),
@@ -270,7 +271,7 @@ export default function BusinessPlanForm({
     setSaving(true);
     setMessage("");
     try {
-      const response = await fetch("/api/plans", {
+      const response = await fetch(fastApiUrl("/plans"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(form),
