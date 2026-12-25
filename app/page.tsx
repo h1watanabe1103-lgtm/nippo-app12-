@@ -68,10 +68,6 @@ export default async function DailyReportListPage({
   const savedPlanCount = reports.filter((report) => report.hasBusinessPlan === 1).length;
   const latestRecordDate = reports[0]?.targetDate;
 
-  const savedReportCount = reports.filter((report) => report.hasDailyReport === 1).length;
-  const savedPlanCount = reports.filter((report) => report.hasBusinessPlan === 1).length;
-  const latestRecordDate = reports[0]?.targetDate;
-
   return (
     <main className="app-page min-h-screen bg-slate-50 p-6 text-slate-900 sm:p-8">
       <AppNavigation activePage="list" userId={selectedUser?.id} />
