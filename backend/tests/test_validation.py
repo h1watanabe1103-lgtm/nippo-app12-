@@ -35,8 +35,10 @@ def test_calculate_summary():
     assert result["workMinutes"] == 150
     assert result["workTime"] == "2時間30分"
     assert result["earlyOvertimeMinutes"] == 45
-    assert result["netWorkMinutes"] == 135
-    assert result["idleMinutes"] == 60
+    assert result["netWorkMinutes"] == 0
+    assert result["netWorkTime"] == "0時間00分"
+    assert result["idleMinutes"] == 0
+    assert result["idleTime"] == "0時間00分"
 
 
 # 作業時間が重なっている場合はエラーになるか確認する

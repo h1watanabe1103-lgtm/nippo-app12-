@@ -26,7 +26,7 @@ export function calculateSummary(
   items: WorkRow[],
   earlyMinutes: number,
   overtimeMinutes: number,
-  lateEarlyOutMinutes: number
+  _lateEarlyOutMinutes: number
 ): DailyReportSummary {
   const rows = items
     .map((item) => ({ start: timeToMinutes(item.startTime), end: timeToMinutes(item.endTime) }))
@@ -39,17 +39,15 @@ export function calculateSummary(
   const enteredEarlyMinutes = Math.max(0, Math.floor(earlyMinutes));
   const enteredOvertimeMinutes = Math.max(0, Math.floor(overtimeMinutes));
 
-  const firstStart = rows.length ? Math.min(...rows.map((row) => row.start)) : 0;
-  const lastEnd = rows.length ? Math.max(...rows.map((row) => row.end)) : 0;
-  const idleMinutes = Math.max(0, lastEnd - firstStart - workMinutes);
+  // 作業正味時間とアイドル時間は、現在の運用では計算せず0固定にします。
 
   return {
     workMinutes,
     earlyMinutes: enteredEarlyMinutes,
     overtimeMinutes: enteredOvertimeMinutes,
     earlyOvertimeMinutes: enteredEarlyMinutes + enteredOvertimeMinutes,
-    netWorkMinutes: Math.max(0, workMinutes - lateEarlyOutMinutes),
-    idleMinutes,
+    netWorkMinutes: 0,
+    idleMinutes: 0,
   };
 }
 

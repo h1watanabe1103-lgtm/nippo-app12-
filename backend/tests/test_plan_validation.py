@@ -61,3 +61,30 @@ def test_each_time_band_rejects_seven_rows():
         errors = validate_business_plan(plan)
 
         assert f"{band_label}は6行まで入力できます。" in errors
+
+# 標準候補にない作業分類も追加して保存できるか確認する
+def test_accepts_custom_category():
+    slots = {
+        "1": [{**make_task(1), "category": "社内勉強会"}],
+        "2": [],
+        "3": [],
+    }
+
+    plan = make_plan(slots)
+    errors = validate_business_plan(plan)
+
+    assert errors == []
+
+
+# 作業分類が空欄の場合はエラーになるか確認する
+def test_rejects_empty_category():
+    slots = {
+        "1": [{**make_task(1), "category": " "}],
+        "2": [],
+        "3": [],
+    }
+
+    plan = make_plan(slots)
+    errors = validate_business_plan(plan)
+
+    assert "午前 1行目：作業分類は1～30文字で入力してください。" in errors

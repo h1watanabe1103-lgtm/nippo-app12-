@@ -1,5 +1,4 @@
 import {
-  PLAN_CATEGORIES,
   PLAN_TIME_BANDS,
   type BusinessPlanInput,
 } from "@/types/business-plan";
@@ -47,8 +46,8 @@ export function validateBusinessPlan(value: BusinessPlanInput): string[] {
       const hasAnyValue = Boolean(row.category || row.taskName.trim() || row.deadline.trim() ||
         row.remarks.trim() || row.estimatedMinutes !== null);
       if (!hasAnyValue) return;
-      if (!row.category || !PLAN_CATEGORIES.includes(row.category)) {
-        errors.push(`${band.label} ${index + 1}行目：作業分類を選択してください。`);
+      if (!row.category.trim() || row.category.length > 30) {
+        errors.push(`${band.label} ${index + 1}行目：作業分類は1～30文字で入力してください。`);
       }
       if (!row.taskName.trim()) errors.push(`${band.label} ${index + 1}行目：作業名を入力してください。`);
       if (row.taskName.length > 200) errors.push(`${band.label} ${index + 1}行目：作業名は200文字以内で入力してください。`);
