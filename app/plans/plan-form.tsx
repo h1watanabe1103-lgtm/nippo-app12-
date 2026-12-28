@@ -299,7 +299,7 @@ export default function BusinessPlanForm({
             <p className="app-page-eyebrow">BUSINESS PLAN</p>
             <h1>業務計画書の入力</h1>
             <p className="mt-2 text-sm text-slate-600">
-              3つの時間帯に分けて予定を入力します。各時間帯は最大6行です。
+              3つの時間帯に分けて予定を入力します。各時間帯は最大6行です。作業分類は候補から選ぶほか、直接入力して追加できます。
             </p>
           </div>
         </header>
@@ -378,6 +378,10 @@ export default function BusinessPlanForm({
             <p className="text-sm text-slate-600">複製後は提出日を確認してから保存してください。</p>
           </div>
 
+          <datalist id="plan-categories">
+            {PLAN_CATEGORIES.map((category) => <option key={category} value={category} />)}
+          </datalist>
+
           {PLAN_TIME_BANDS.map((band) => (
             <section key={band.id} className="app-form-section app-plan-band no-print rounded-xl border bg-white p-5">
               <div className="sticky top-[116px] z-20 -mx-5 -mt-5 mb-4 flex flex-wrap items-center justify-between gap-3 rounded-t-xl border-b bg-white/95 px-5 pb-3 pt-5 backdrop-blur md:top-[88px]">
@@ -403,12 +407,11 @@ export default function BusinessPlanForm({
                     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
                       <label className="text-sm">
                         作業分類
-                        <select value={task.category}
-                          onChange={(event) => updateTask(band.id, task.id, { category: event.target.value as PlanTaskInput["category"] })}
-                          className="mt-1 block w-full rounded border bg-white p-2">
-                          <option value="">選択してください</option>
-                          {PLAN_CATEGORIES.map((category) => <option key={category} value={category}>{category}</option>)}
-                        </select>
+                        <input type="text" list="plan-categories" maxLength={30}
+                          value={task.category}
+                          onChange={(event) => updateTask(band.id, task.id, { category: event.target.value })}
+                          placeholder="例：開発"
+                          className="mt-1 block w-full rounded border bg-white p-2" />
                       </label>
                       <label className="text-sm lg:col-span-1">
                         作業名
