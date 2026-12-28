@@ -210,10 +210,8 @@ def calculate_summary(
     overtime_minutes: int,
     late_early_out_minutes: int,
 ) -> dict[str, int | str]:
-    """作業時間、早出・残業、正味時間、アイドル時間を計算します。"""
+    """作業時間と早出・残業を集計します。正味時間とアイドル時間は0固定です。"""
     work_minutes = 0
-    first_start = None
-    last_end = None
 
     # 作業を1件ずつ確認して、時間を合計します。
     for item in items:
@@ -227,39 +225,16 @@ def calculate_summary(
 
         start = time_to_minutes(start_time)
         end = time_to_minutes(end_time)
-
         work_minutes = work_minutes + (end - start)
-
-        if first_start is None or start < first_start:
-            first_start = start
-
-        if last_end is None or end > last_end:
-            last_end = end
-
-    # 作業がない場合は開始と終了を0分として扱います。
-    if first_start is None:
-        first_start = 0
-
-    if last_end is None:
-        last_end = 0
 
     early_total = int(early_minutes)
     overtime_total = int(overtime_minutes)
-    late_early_out_total = int(late_early_out_minutes)
 
     if early_total < 0:
         early_total = 0
 
     if overtime_total < 0:
         overtime_total = 0
-
-    idle_minutes = last_end - first_start - work_minutes
-    if idle_minutes < 0:
-        idle_minutes = 0
-
-    net_work_minutes = work_minutes - late_early_out_total
-    if net_work_minutes < 0:
-        net_work_minutes = 0
 
     early_overtime = early_total + overtime_total
 
@@ -269,11 +244,11 @@ def calculate_summary(
         "earlyMinutes": early_total,
         "overtimeMinutes": overtime_total,
         "earlyOvertimeMinutes": early_overtime,
-        "netWorkMinutes": net_work_minutes,
-        "idleMinutes": idle_minutes,
+        "netWorkMinutes": 0,
+        "idleMinutes": 0,
         "earlyOvertimeTime": format_minutes(early_overtime),
-        "netWorkTime": format_minutes(net_work_minutes),
-        "idleTime": format_minutes(idle_minutes),
+        "netWorkTime": format_minutes(0),
+        "idleTime": format_minutes(0),
     }
 
     return summary
@@ -543,8 +518,8 @@ def validate_business_plan(value: BusinessPlanInput) -> list[str]:
 
             prefix = f"{label} {index}行目："
 
-            if row.category not in PLAN_CATEGORIES:
-                errors.append(prefix + "作業分類を選択してください。")
+            if row.category.strip() == "" or len(row.category) > 30:
+                errors.append(prefix + "作業分類は1～30文字で入力してください。")
 
             if row.task_name.strip() == "":
                 errors.append(prefix + "作業名を入力してください。")
