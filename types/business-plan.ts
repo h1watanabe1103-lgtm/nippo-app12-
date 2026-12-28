@@ -7,7 +7,7 @@ export const PLAN_TIME_BANDS = [
 export const PLAN_CATEGORIES = ["開発", "設計", "調査", "会議", "レビュー", "問い合わせ対応", "その他"] as const;
 
 export type PlanTimeBandId = (typeof PLAN_TIME_BANDS)[number]["id"];
-export type PlanCategory = (typeof PLAN_CATEGORIES)[number];
+export type PlanCategory = string;
 
 export interface PlanTaskInput {
   id: string;
